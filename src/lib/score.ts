@@ -1,0 +1,240 @@
+import type { Feat, P } from './tiles.ts';
+
+export const RADIUS = 1000; // metres: about a 15-minute walk
+const DETOUR = 1.3; // walking routes run ~30% longer than a straight line
+export const walkMin = (m: number) => Math.max(1, Math.round((m * DETOUR) / 80)); // 80 m a minute
+export const fmtDist = (m: number) =>
+	m < 950 ? `${Math.round(m / 10) * 10} m` : `${+(m / 1000).toFixed(1)} km`;
+export const fmtMin = (min: number | undefined) =>
+	min === undefined ? '–' : min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+
+/** Tile-property selector: matches when every key of any one entry has a listed value (null = key absent). */
+export type Where = Record<string, (string | null)[]>[];
+export const matches = (p: Record<string, unknown>, where: Where) =>
+	where.some((w) => Object.entries(w).every(([k, vs]) => vs.includes((p[k] ?? null) as string | null)));
+/** The same selector as a MapLibre filter, so the map draws exactly what is scored. */
+export const toFilter = (where: Where) => [
+	'any',
+	...where.map((w) => [
+		'all',
+		...Object.entries(w).map(([k, vs]) => {
+			const listed = ['in', ['get', k], ['literal', vs.filter((v) => v !== null)]];
+			return vs.includes(null) ? ['any', ['!', ['has', k]], listed] : listed;
+		})
+	])
+];
+
+export type Category = {
+	id: string;
+	name: string;
+	color: string;
+	weight: number; // default importance, 0–10
+	layer: 'poi' | 'transportation' | 'landcover'; // OpenMapTiles layer the selector applies to
+	where: Where;
+	lines?: Where; // extra lines drawn on the map only
+};
+
+/** Looked up in Photon, not the tiles: OpenMapTiles leaves gyms (leisure=fitness_centre) out. */
+export const GYM_TAGS = { leisure: ['fitness_centre', 'sports_centre', 'fitness_station'] };
+
+// Hues are the validated categorical palette. Schools take neutral grey as the ninth; rather than a tenth hue,
+// gyms share running's pink, drawn as dots where running is lines.
+export const CATEGORIES: Category[] = [
+	{ id: 'cycling', name: 'Protected bike paths', color: '#257de0', weight: 5, layer: 'transportation',
+		where: [{ class: ['path'], subclass: ['cycleway'] }, { class: ['path'], bicycle: ['designated'] }] },
+	{ id: 'rail', name: 'Trains & trams', color: '#6a4ce2', weight: 5, layer: 'poi',
+		where: [{ class: ['railway'], subclass: ['station', 'halt', 'subway', 'tram_stop'] }],
+		lines: [{ class: ['rail', 'transit'], service: [null] }] },
+	{ id: 'bus', name: 'Buses', color: '#f47230', weight: 4, layer: 'poi', where: [{ class: ['bus'] }] },
+	{ id: 'parks', name: 'Parks & green space', color: '#008a17', weight: 5, layer: 'landcover',
+		where: [{ subclass: ['park', 'recreation_ground', 'village_green'] }, { class: ['wood'] }] },
+	{ id: 'running', name: 'Running paths', color: '#ee7fac', weight: 4, layer: 'transportation',
+		where: [{ class: ['path'], subclass: ['footway', 'path', 'cycleway', 'bridleway'] }, { class: ['track'] }] },
+	{ id: 'gyms', name: 'Gyms & sports centres', color: '#ee7fac', weight: 3, layer: 'poi', where: [GYM_TAGS] },
+	{ id: 'groceries', name: 'Cheap groceries', color: '#f2a600', weight: 5, layer: 'poi',
+		where: [{ subclass: ['supermarket'] }] },
+	{ id: 'food', name: 'Cafés & restaurants', color: '#00b894', weight: 3, layer: 'poi',
+		where: [{ class: ['cafe', 'restaurant', 'fast_food', 'bar', 'beer', 'ice_cream'] }] },
+	{ id: 'health', name: 'Healthcare', color: '#ec4647', weight: 3, layer: 'poi',
+		where: [{ class: ['pharmacy', 'doctors', 'dentist', 'hospital'] }] },
+	{ id: 'schools', name: 'Schools & childcare', color: '#666666', weight: 2, layer: 'poi',
+		where: [{ class: ['school'] }] }
+];
+const PARK_NAMES: Where = [{ class: ['park'] }];
+
+// shortcut: price tier guessed from discount-chain names (no open price data exists); swap in real prices if you get a source
+export const BUDGET =
+	/\b(aldi|lidl|penny|netto|norma|hofer|dia|biedronka|eurospin|pak ?'?n ?save|no frills|freshco|food basics|maxi|super c|giant tiger|winco|grocery outlet|save[- ]?a[- ]?lot|food 4 less|iceland|rema 1000|kiwi|willys|dirk|leader price|walmart|asda|kaufland)\b/i;
+
+/** Which tile features are worth decoding. */
+export const keep = (layer: string, p: Record<string, unknown>) =>
+	(layer === 'poi' && matches(p, PARK_NAMES)) ||
+	CATEGORIES.some((c) => c.layer === layer && matches(p, c.where));
+
+export type Poi = { name: string; d: number; ll: [number, number]; sub: string };
+export type Shop = Poi & { budget: boolean };
+/** `trails` are the path segments that earned the running score, in local metres. */
+export type Result = { scores: Record<string, number>; facts: Record<string, string[]>; shops: Shop[]; trails: P[][]; gyms: Poi[] };
+
+const dist = (p: P) => Math.hypot(p[0], p[1]);
+const mid = ([a, b]: P[]): P => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+// Full marks within a ~5-minute walk, nothing past ~20 minutes.
+const near = (m: number) => Math.min(1, Math.max(0, (1600 - m * DETOUR) / 1200));
+const sat = (x: number, k: number) => 1 - Math.exp(-x / k);
+
+/** Distance from the origin to segment ab. */
+function segDist([a, b]: P[]) {
+	const dx = b[0] - a[0], dy = b[1] - a[1];
+	const t = Math.max(0, Math.min(1, -(a[0] * dx + a[1] * dy) / (dx * dx + dy * dy || 1)));
+	return Math.hypot(a[0] + t * dx, a[1] + t * dy);
+}
+
+/** Even-odd rule over all rings, so holes and multipolygons need no special case. */
+function inside([x, y]: P, rings: P[][]) {
+	let odd = false;
+	for (const r of rings)
+		for (let i = 0, j = r.length - 1; i < r.length; j = i++)
+			if (r[i][1] > y !== r[j][1] > y && x < ((r[j][0] - r[i][0]) * (y - r[i][1])) / (r[j][1] - r[i][1]) + r[i][0])
+				odd = !odd;
+	return odd;
+}
+
+/** Scores every category 0–100 for features around the origin. */
+export function analyse(feats: Feat[]): Result {
+	const of = (layer: string, where: Where) => feats.filter((f) => f.layer === layer && matches(f.p, where));
+	const cat = (id: string) => {
+		const c = CATEGORIES.find((c) => c.id === id)!;
+		return of(c.layer, c.where);
+	};
+	const pois = (fs: Feat[], unique = false): Poi[] => {
+		const list = fs
+			.map((f) => ({ name: String(f.p.name ?? ''), d: dist(f.geom[0][0]), ll: f.ll!, sub: String(f.p.subclass ?? '') }))
+			.sort((a, b) => a.d - b.d);
+		// Stops and stations appear once per platform: keep the nearest of each name.
+		return unique ? list.filter((x, i) => !x.name || list.findIndex((y) => y.name === x.name) === i) : list;
+	};
+	const within = (list: Poi[]) => list.filter((x) => x.d <= RADIUS).length;
+	const poiScore = (list: Poi[], target: number) =>
+		100 * (0.6 * near(list[0]?.d ?? Infinity) + 0.4 * Math.min(1, list.reduce((s, x) => s + near(x.d), 0) / target));
+	const at = (x: Poi) => `${x.name || 'Unnamed'} · ${fmtDist(x.d)}, ~${walkMin(x.d)} min walk`;
+	const segsIn = (fs: Feat[]) => fs.flatMap((f) => f.geom).filter((s) => dist(mid(s)) <= RADIUS);
+	const km = (segs: P[][]) => segs.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0) / 1000;
+	const scores: Record<string, number> = {};
+	const facts: Record<string, string[]> = {};
+
+	const bike = cat('cycling');
+	const bikeKm = km(segsIn(bike));
+	const bikeNear = bike.reduce((m, f) => Math.min(m, ...f.geom.map(segDist)), Infinity);
+	scores.cycling = 100 * sat(bikeKm, 3);
+	facts.cycling = [
+		`${bikeKm.toFixed(1)} km of protected bike paths within 1 km`,
+		bikeNear < Infinity ? `Nearest one ${fmtDist(bikeNear)} away` : 'None nearby'
+	];
+
+	const rail = pois(cat('rail'), true);
+	scores.rail = poiScore(rail, 3);
+	facts.rail = [rail[0] ? `Nearest: ${at(rail[0])}` : 'No stations nearby', `Stations and stops within 1 km: ${within(rail)}`];
+
+	const bus = pois(cat('bus'), true);
+	scores.bus = poiScore(bus, 6);
+	facts.bus = [bus[0] ? `Nearest stop: ${at(bus[0])}` : 'No bus stops nearby', `Bus stops within 1 km: ${within(bus)}`];
+
+	const parks = cat('parks');
+	const green = (pt: P) => parks.some((f) => inside(pt, f.geom));
+	let cells = 0, greenCells = 0;
+	for (let x = -RADIUS; x <= RADIUS; x += 50)
+		for (let y = -RADIUS; y <= RADIUS; y += 50)
+			if (Math.hypot(x, y) <= RADIUS) {
+				cells++;
+				if (green([x, y])) greenCells++;
+			}
+	const share = greenCells / cells;
+	const parkNear = green([0, 0])
+		? 0
+		: parks.reduce((m, f) => Math.min(m, ...f.geom.flatMap((r) => r.slice(1).map((b, i) => segDist([r[i], b])))), Infinity);
+	const named = pois(of('poi', PARK_NAMES), true).filter((x) => x.name && x.d <= RADIUS);
+	scores.parks = 100 * (0.5 * near(parkNear) + 0.5 * Math.min(1, share / 0.2));
+	facts.parks = [
+		`${Math.round(share * 100)}% of the area within 1 km is parks or woods`,
+		parkNear === 0 ? 'You are in a park' : parkNear < Infinity ? `Nearest green space ${fmtDist(parkNear)} away` : 'No parks nearby',
+		named.length ? `Including ${named.slice(0, 3).map((x) => x.name).join(', ')}` : ''
+	];
+
+	const paths = segsIn(cat('running'));
+	const runKm = km(paths);
+	const trails = paths.filter((s) => green(mid(s)));
+	const greenKm = km(trails);
+	// Sidewalks are mapped as footpaths too, so only paths through green space count.
+	scores.running = 100 * sat(greenKm, 4);
+	facts.running = [
+		`${greenKm.toFixed(1)} km of paths through parks or woods within 1 km`,
+		`${runKm.toFixed(1)} km of footpaths and trails in total`
+	];
+
+	const gyms = pois(cat('gyms')); // not unique by name: chains often have two branches a short walk apart
+	scores.gyms = poiScore(gyms, 3);
+	facts.gyms = [gyms[0] ? `Nearest: ${at(gyms[0])}` : 'No gyms nearby', `Gyms and sports centres within 1 km: ${within(gyms)}`];
+
+	const shops: Shop[] = pois(cat('groceries')).map((x) => ({ ...x, budget: BUDGET.test(x.name) }));
+	const cheap = shops.find((x) => x.budget);
+	scores.groceries = 100 * (0.5 * near(shops[0]?.d ?? Infinity) + 0.5 * near(cheap?.d ?? Infinity));
+	facts.groceries = [
+		`Supermarkets within 1 km: ${within(shops)}`,
+		cheap ? '' : 'No budget chain (Aldi, Lidl…) nearby'
+	];
+
+	const food = pois(cat('food'));
+	scores.food = poiScore(food, 20);
+	facts.food = [`Cafés, restaurants and bars within 1 km: ${within(food)}`, food[0] ? `Nearest: ${at(food[0])}` : ''];
+
+	const health = pois(cat('health'));
+	const pharmacy = health.find((x) => x.sub === 'pharmacy');
+	const doctor = health.find((x) => x.sub !== 'pharmacy' && x.sub !== 'dentist');
+	scores.health = poiScore(health, 5);
+	facts.health = [
+		pharmacy ? `Pharmacy: ${at(pharmacy)}` : 'No pharmacy nearby',
+		doctor ? `Doctor or clinic: ${at(doctor)}` : 'No doctor or clinic nearby'
+	];
+
+	const schools = pois(cat('schools'), true);
+	scores.schools = poiScore(schools, 3);
+	facts.schools = [schools[0] ? `Nearest: ${at(schools[0])}` : 'No schools nearby', `Schools and childcare within 1 km: ${within(schools)}`];
+
+	for (const id in facts) facts[id] = facts[id].filter(Boolean);
+	return { scores, facts, shops, trails, gyms };
+}
+
+/** Weighted average of the scores given, so a category with no score yet (commute, before any places) is left out; weights are 0–10. */
+export function total(scores: Record<string, number>, weights: Record<string, number>) {
+	const ids = Object.keys(scores);
+	const sum = ids.reduce((s, id) => s + weights[id], 0);
+	return sum ? Math.round(ids.reduce((s, id) => s + weights[id] * scores[id], 0) / sum) : 0;
+}
+
+/** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */
+export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', weight: 5 };
+export const MODES = [
+	{ id: 'walk', name: 'Walk' },
+	{ id: 'bike', name: 'Bike' },
+	{ id: 'transit', name: 'Public transport' },
+	{ id: 'car', name: 'Drive' }
+] as const;
+export type Mode = (typeof MODES)[number]['id'];
+/** One-way minutes by each mode; a mode with no route is missing. */
+export type Times = Partial<Record<Mode, number>>;
+
+/** The quickest of the ways you'd travel that has a route. */
+export const fastest = (t: Times, use: Record<Mode, boolean>): Mode | undefined =>
+	MODES.map((m) => m.id)
+		.filter((m) => use[m] && t[m] !== undefined)
+		.sort((a, b) => t[a]! - t[b]!)[0];
+
+/** Each trip gets full marks up to `limit` minutes each way, falling to 0 at twice that; the score is their average. */
+export function commuteScore(trips: Times[], use: Record<Mode, boolean>, limit: number) {
+	if (!trips.length) return undefined;
+	const one = (t: Times) => {
+		const m = fastest(t, use);
+		return m ? 100 * Math.min(1, Math.max(0, 2 - t[m]! / limit)) : 0;
+	};
+	return trips.reduce((s, t) => s + one(t), 0) / trips.length;
+}
