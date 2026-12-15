@@ -1,7 +1,7 @@
 // Run with `npm test` (Node's built-in runner; no extra dependencies).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyse, BUDGET, CATEGORIES, commuteScore, fastest, fmtDist, fmtMin, GYM_TAGS, matches, toFilter, total, walkMin } from './score.ts';
+import { analyse, BUDGET, CATEGORIES, GRID, commuteScore, fastest, fmtDist, fmtMin, GYM_TAGS, matches, toFilter, total, walkMin } from './score.ts';
 import { loadPlaces, type Feat } from './tiles.ts';
 
 const where = (id: string) => CATEGORIES.find((c) => c.id === id)!;
@@ -34,7 +34,10 @@ test('analyse scores a synthetic neighbourhood', () => {
 		{ layer: 'transportation', p: { class: 'path', subclass: 'cycleway' }, type: 2,
 			geom: Array.from({ length: 10 }, (_, i) => [[i * 100 - 500, 50], [i * 100 - 400, 50]]) },
 		{ layer: 'landcover', p: { class: 'grass', subclass: 'park' }, type: 3,
-			geom: [[[-200, -200], [200, -200], [200, 200], [-200, 200], [-200, -200]]] }
+			geom: [[[-200, -200], [200, -200], [200, 200], [-200, 200], [-200, -200]]] },
+		{ layer: 'transportation', p: { class: 'primary' }, type: 2, geom: [[[-100, -50], [100, -50]]] },
+		{ layer: 'transportation', p: { class: 'motorway', brunnel: 'tunnel' }, type: 2, geom: [[[-100, 10], [100, 10]]] },
+		{ layer: 'transportation', p: { class: 'rail', service: 'siding' }, type: 2, geom: [[[-100, 20], [100, 20]]] }
 	]);
 	assert.equal(r.shops[1].budget, true);
 	assert.equal(r.scores.groceries, 100); // both within a 5-minute walk
@@ -44,6 +47,17 @@ test('analyse scores a synthetic neighbourhood', () => {
 	assert.match(r.facts.parks[1], /in a park/);
 	assert.match(r.facts.running[0], /^0\.4 km/); // only the stretch inside the park
 	assert.equal(r.scores.bus, 0);
+	assert.equal(r.scores.quiet, 50); // halfway into a main road's reach; the tunnel and the siding are silent
+	assert.deepEqual(r.facts.quiet, ['Main road 50 m away']);
+	assert.equal(r.scores.hills, undefined); // no heights, no hills score
+});
+
+test('hills: the average slope between neighbouring height samples', () => {
+	assert.equal(GRID.length, 49);
+	const r = analyse([], GRID.map(([, y]) => y * 0.05)); // 5% uphill going north, level going east
+	assert.match(r.facts.hills[0], /^Mostly gently sloping: average slope 2\.5%$/);
+	assert.equal(Math.round(r.scores.hills), 90);
+	assert.match(r.facts.hills[1], / 100 m /);
 });
 
 test('gyms come from Photon and are counted once', async (t) => {

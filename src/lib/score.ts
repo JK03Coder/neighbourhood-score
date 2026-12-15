@@ -29,16 +29,26 @@ export type Category = {
 	name: string;
 	color: string;
 	weight: number; // default importance, 0–10
-	layer: 'poi' | 'transportation' | 'landcover'; // OpenMapTiles layer the selector applies to
+	layer: 'poi' | 'transportation' | 'landcover' | 'elevation'; // OpenMapTiles layer the selector applies to, or ground heights
 	where: Where;
 	lines?: Where; // extra lines drawn on the map only
 };
+
+/** Noise sources and roughly how far their noise carries, in metres; tunnels don't count. */
+const LOUD: { name: string; reach: number; where: Where[number] }[] = [
+	{ name: 'Motorway', reach: 300, where: { class: ['motorway'] } },
+	{ name: 'Major road', reach: 150, where: { class: ['trunk'] } }, // includes busy city arterials, with buildings to soften them
+	{ name: 'Main road', reach: 100, where: { class: ['primary'] } },
+	{ name: 'Busy street', reach: 50, where: { class: ['secondary'] } },
+	{ name: 'Railway line', reach: 150, where: { class: ['rail'], service: [null] } }
+];
 
 /** Looked up in Photon, not the tiles: OpenMapTiles leaves gyms (leisure=fitness_centre) out. */
 export const GYM_TAGS = { leisure: ['fitness_centre', 'sports_centre', 'fitness_station'] };
 
 // Hues are the validated categorical palette. Schools take neutral grey as the ninth; rather than a tenth hue,
-// gyms share running's pink, drawn as dots where running is lines.
+// gyms share running's pink, drawn as dots where running is lines. Quiet streets, scored on what's absent, and hills, which
+// have no map layer, take ink.
 export const CATEGORIES: Category[] = [
 	{ id: 'cycling', name: 'Protected bike paths', color: '#257de0', weight: 5, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['cycleway'] }, { class: ['path'], bicycle: ['designated'] }] },
@@ -48,6 +58,9 @@ export const CATEGORIES: Category[] = [
 	{ id: 'bus', name: 'Buses', color: '#f47230', weight: 4, layer: 'poi', where: [{ class: ['bus'] }] },
 	{ id: 'parks', name: 'Parks & green space', color: '#008a17', weight: 5, layer: 'landcover',
 		where: [{ subclass: ['park', 'recreation_ground', 'village_green'] }, { class: ['wood'] }] },
+	{ id: 'quiet', name: 'Quiet streets', color: '#191919', weight: 3, layer: 'transportation',
+		where: LOUD.map((l) => ({ ...l.where, brunnel: [null, 'bridge', 'ford'] })) },
+	{ id: 'hills', name: 'Few hills', color: '#191919', weight: 2, layer: 'elevation', where: [] },
 	{ id: 'running', name: 'Running paths', color: '#ee7fac', weight: 4, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['footway', 'path', 'cycleway', 'bridleway'] }, { class: ['track'] }] },
 	{ id: 'gyms', name: 'Gyms & sports centres', color: '#ee7fac', weight: 3, layer: 'poi', where: [GYM_TAGS] },
@@ -61,6 +74,11 @@ export const CATEGORIES: Category[] = [
 		where: [{ class: ['school'] }] }
 ];
 const PARK_NAMES: Where = [{ class: ['park'] }];
+
+const STEP = 250; // metres between ground-height samples
+const steps = Array.from({ length: (2 * RADIUS) / STEP + 1 }, (_, i) => i * STEP - RADIUS);
+/** Where ground height is sampled: 49 points across the radius. Open-Meteo counts each point as a call (600 a minute, 10,000 a day). */
+export const GRID: P[] = steps.flatMap((x) => steps.map((y): P => [x, y])).filter(([x, y]) => Math.hypot(x, y) <= RADIUS);
 
 // shortcut: price tier guessed from discount-chain names (no open price data exists); swap in real prices if you get a source
 export const BUDGET =
@@ -99,8 +117,8 @@ function inside([x, y]: P, rings: P[][]) {
 	return odd;
 }
 
-/** Scores every category 0–100 for features around the origin. */
-export function analyse(feats: Feat[]): Result {
+/** Scores every category 0–100 for features around the origin, and hills from ground heights at GRID, if given. */
+export function analyse(feats: Feat[], heights?: number[]): Result {
 	const of = (layer: string, where: Where) => feats.filter((f) => f.layer === layer && matches(f.p, where));
 	const cat = (id: string) => {
 		const c = CATEGORIES.find((c) => c.id === id)!;
@@ -160,6 +178,30 @@ export function analyse(feats: Feat[]): Result {
 		named.length ? `Including ${named.slice(0, 3).map((x) => x.name).join(', ')}` : ''
 	];
 
+	// The nearest noise source, against how far its noise carries, sets the score: you hear the loudest thing.
+	const loud = cat('quiet');
+	const noise = LOUD.map((l) => ({
+		...l,
+		d: loud.filter((f) => matches(f.p, [l.where])).reduce((m, f) => Math.min(m, ...f.geom.map(segDist)), Infinity)
+	})).sort((a, b) => a.d / a.reach - b.d / b.reach);
+	scores.quiet = 100 * Math.min(1, noise[0].d / noise[0].reach);
+	facts.quiet = noise.filter((l) => l.d <= RADIUS).map((l) => `${l.name} ${fmtDist(l.d)} away`);
+	if (!facts.quiet.length) facts.quiet = ['No main roads or railways within 1 km'];
+
+	if (heights) {
+		// The slope between neighbouring samples is what you'd climb walking or cycling around.
+		const h = new Map(GRID.map((p, i) => [`${p}`, heights[i]]));
+		const slopes = GRID.flatMap(([x, y], i) =>
+			[[x + STEP, y], [x, y + STEP]].flatMap((q) => (h.has(`${q}`) ? [Math.abs(h.get(`${q}`)! - heights[i]) / STEP] : []))
+		);
+		const slope = (100 * slopes.reduce((s, x) => s + x, 0)) / slopes.length;
+		scores.hills = 100 * Math.min(1, Math.max(0, (7 - slope) / 5)); // full marks up to a 2% average, none from 7%
+		facts.hills = [
+			`Mostly ${['flat', 'gently sloping', 'hilly', 'steep'][Math.min(3, Math.floor(slope / 2))]}: average slope ${slope.toFixed(1)}%`,
+			`Ground rises and falls ${Math.round(Math.max(...heights) - Math.min(...heights))} m within 1 km`
+		];
+	} else facts.hills = ["Couldn't get ground heights, so hills are left out"];
+
 	const paths = segsIn(cat('running'));
 	const runKm = km(paths);
 	const trails = paths.filter((s) => green(mid(s)));
@@ -206,10 +248,18 @@ export function analyse(feats: Feat[]): Result {
 
 /** Weighted average of the scores given, so a category with no score yet (commute, before any places) is left out; weights are 0–10. */
 export function total(scores: Record<string, number>, weights: Record<string, number>) {
-	const ids = Object.keys(scores);
+	const ids = Object.keys(scores).filter((id) => id in weights); // a shortlist saved by an older version may have retired ones
 	const sum = ids.reduce((s, id) => s + weights[id], 0);
 	return sum ? Math.round(ids.reduce((s, id) => s + weights[id] * scores[id], 0) / sum) : 0;
 }
+
+/** Starting points for the sliders; anything not listed keeps its default. */
+export const PRESETS: Record<string, Record<string, number>> = {
+	Balanced: {},
+	'Car-free': { commute: 8, cycling: 8, rail: 9, bus: 7, groceries: 7, health: 5, hills: 4, quiet: 2, gyms: 2, schools: 1 },
+	Family: { schools: 9, parks: 9, quiet: 7, health: 6, groceries: 6, hills: 3, cycling: 3, food: 2, gyms: 1 },
+	Active: { running: 9, gyms: 8, cycling: 8, parks: 8, groceries: 4, bus: 3, schools: 1 }
+};
 
 /** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */
 export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', weight: 5 };

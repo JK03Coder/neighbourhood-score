@@ -1,5 +1,19 @@
 <script lang="ts" module>
 	export type Place = { label: string; lon: number; lat: number };
+	type Photon = { properties: Record<string, string>; geometry: { coordinates: [number, number] } };
+
+	const toPlace = ({ properties: p, geometry }: Photon): Place => {
+		const street = [p.housenumber, p.street].filter(Boolean).join(' ');
+		const label = [...new Set([p.name, street, p.district, p.city, p.state, p.country].filter(Boolean))].join(', ');
+		return { label, lon: geometry.coordinates[0], lat: geometry.coordinates[1] };
+	};
+
+	/** A name for a spot picked on the map: the nearest address or named place, else its coordinates. */
+	export async function nameAt(lat: number, lon: number) {
+		const res = await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`).catch(() => undefined);
+		const f: Photon | undefined = res?.ok ? (await res.json()).features[0] : undefined;
+		return f ? `Near ${toPlace(f).label}` : `${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+	}
 </script>
 
 <script lang="ts">
@@ -21,13 +35,7 @@
 		const bias = near ? `&lat=${near.lat}&lon=${near.lon}` : '';
 		const res = await fetch(`https://photon.komoot.io/api/?limit=${limit}&q=${encodeURIComponent(q)}${bias}`);
 		if (!res.ok) throw new Error(`Address search failed (${res.status}). Try again in a moment.`);
-		const { features } = await res.json();
-		return features.map((f: { properties: Record<string, string>; geometry: { coordinates: [number, number] } }) => {
-			const p = f.properties;
-			const street = [p.housenumber, p.street].filter(Boolean).join(' ');
-			const label = [...new Set([p.name, street, p.district, p.city, p.state, p.country].filter(Boolean))].join(', ');
-			return { label, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
-		});
+		return (await res.json()).features.map(toPlace);
 	}
 
 	let timer: ReturnType<typeof setTimeout>;

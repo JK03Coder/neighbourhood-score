@@ -51,7 +51,8 @@
 				container: el,
 				style: 'https://tiles.openfreemap.org/styles/positron',
 				center: [10, 30],
-				zoom: 1.3
+				zoom: 1.3,
+				cooperativeGestures: matchMedia('(max-width: 960px)').matches // on phones the page scrolls past the map; two fingers move it
 			});
 			m.addControl(new ml.NavigationControl({ showCompass: false }));
 			const tip = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
@@ -61,10 +62,15 @@
 				const mm = m!;
 				mm.addSource('marks', { type: 'geojson', data: marks });
 				const below = mm.getStyle().layers.find((l) => l.type === 'symbol')?.id; // keep street names on top
+				const roads = mm.getStyle().layers.find((l) => 'source-layer' in l && l['source-layer'] === 'transportation')?.id;
 				// Areas and lines go under the base labels; points, labels and the overlay go on top.
-				const rank = (c: (typeof CATEGORIES)[number]) => (c.layer === 'landcover' ? 0 : c.id === 'running' ? 1 : c.id === 'food' ? 2 : 3);
+				const rank = (c: (typeof CATEGORIES)[number]) => (c.layer === 'landcover' || c.id === 'quiet' ? 0 : c.id === 'running' ? 1 : c.id === 'food' ? 2 : 3);
 				for (const c of [...CATEGORIES].sort((a, b) => rank(a) - rank(b))) {
+					if (c.layer === 'elevation') continue; // hills have no map layer
 					if (c.id === 'running') mm.addLayer({ id: c.id, type: 'line', ...mark('trail'), ...line(c.color, 2) }, below);
+					else if (c.id === 'quiet') // a band under the roads and railways that cost it points; an opaque tint of its ink, so overlaps don't darken
+						mm.addLayer({ id: c.id, type: 'line', ...tiles(c.layer, c.where), layout: { 'line-cap': 'round' },
+							paint: { 'line-color': '#cdcdcd', 'line-width': zoomed(8, 28) } }, roads);
 					else if (c.id === 'gyms') mm.addLayer({ id: c.id, type: 'circle', ...mark('gym'), ...dot(c.color) }); // from Photon, not the tiles
 					else if (c.layer === 'landcover')
 						mm.addLayer({ id: c.id, type: 'fill', ...tiles(c.layer, c.where), paint: { 'fill-color': c.color, 'fill-opacity': 0.22 } }, below);

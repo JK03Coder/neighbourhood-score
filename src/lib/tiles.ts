@@ -82,6 +82,15 @@ export async function loadFeatures(
 	return (await Promise.all(jobs)).flat();
 }
 
+/** Ground height in metres at points given in metres east and north of a place, from Open-Meteo (the Copernicus 90 m terrain model). */
+export async function loadHeights(lat: number, lon: number, pts: P[]): Promise<number[]> {
+	const kx = 111320 * Math.cos((lat * Math.PI) / 180), ky = 111320;
+	const lats = pts.map(([, y]) => (lat + y / ky).toFixed(5)), lons = pts.map(([x]) => (lon + x / kx).toFixed(5));
+	const res = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`);
+	if (!res.ok) throw new Error(`Height lookup failed (${res.status})`);
+	return (await res.json()).elevation;
+}
+
 /**
  * Named places with any of these OSM tags within `radius` metres, as 'poi' features with the tag as a property.
  * For what OpenMapTiles leaves out of its tiles: Photon (the address search) can look places up by tag.

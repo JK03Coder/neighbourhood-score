@@ -1,16 +1,19 @@
 <script lang="ts">
 	import type { Feature, FeatureCollection, Geometry } from 'geojson';
+	import { onMount } from 'svelte';
+	import { replaceState } from '$app/navigation';
 	import MapView from '#lib/MapView.svelte';
-	import PlaceSearch, { type Place } from '#lib/PlaceSearch.svelte';
-	import { loadFeatures, loadPlaces } from '#lib/tiles.ts';
+	import PlaceSearch, { nameAt, type Place } from '#lib/PlaceSearch.svelte';
+	import { loadFeatures, loadHeights, loadPlaces } from '#lib/tiles.ts';
 	import { osrm, travelTimes } from '#lib/travel.ts';
 	import {
-		analyse, CATEGORIES, COMMUTE, commuteScore, fastest, fmtDist, fmtMin, GYM_TAGS, keep, MODES, RADIUS, total, walkMin,
+		analyse, CATEGORIES, COMMUTE, commuteScore, fastest, fmtDist, fmtMin, GRID, GYM_TAGS, keep, MODES, PRESETS, RADIUS, total, walkMin,
 		type Mode, type Result, type Shop, type Times
 	} from '#lib/score.ts';
 
 	type Walk = { shop: Shop; why: string; m: number; min: number; line: [number, number][] };
 	type Trip = { place: Place; times?: Times | null }; // null: the lookup failed
+	type Saved = { place: Place; scores: Record<string, number>; times: Record<string, Times | null> }; // times by trip, keyed by ll()
 
 	const ROWS = [COMMUTE, ...CATEGORIES];
 	let query = $state('');
@@ -24,9 +27,26 @@
 	let tripQuery = $state('');
 	let limit = $state(30); // minutes each way that still get full marks
 	let use = $state<Record<Mode, boolean>>({ walk: true, bike: true, transit: true, car: true });
+	let ready = $state(false); // settings read from the link or storage
+	let saved = $state<Saved[]>([]);
+	let copied = $state(false);
 
-	const commute = $derived(commuteScore(trips.flatMap((t) => (t.times ? [t.times] : [])), use, limit));
-	const scores = $derived<Record<string, number> | undefined>(result && { ...result.scores, ...(commute === undefined ? {} : { commute }) });
+	/** Map scores plus a commute score from these trip times, once there are any. */
+	function withCommute(map: Record<string, number>, times: (Times | null | undefined)[]): Record<string, number> {
+		const commute = commuteScore(times.filter((t): t is Times => !!t), use, limit);
+		return commute === undefined ? map : { ...map, commute };
+	}
+	const scores = $derived(result && withCommute(result.scores, trips.map((t) => t.times)));
+	// The shortlist re-ranks live as you change the sliders, your places or your limit.
+	const ranked = $derived(
+		saved
+			.map((s) => {
+				const all = withCommute(s.scores, trips.map((t) => s.times[ll(t.place)]));
+				return { ...s, all, total: total(all, weights) };
+			})
+			.sort((a, b) => b.total - a.total)
+	);
+	const isSaved = $derived(!!place && saved.some((s) => ll(s.place) === ll(place!)));
 	const score = $derived(scores && total(scores, weights));
 	const center = $derived<[number, number] | undefined>(place && [place.lon, place.lat]);
 	const feature = (kind: string, geometry: Geometry, text = ''): Feature => ({ type: 'Feature', properties: { kind, text }, geometry });
@@ -68,12 +88,14 @@
 		error = '';
 		busy = true;
 		timeTrips(trips);
+		if (!p.label) nameAt(p.lat, p.lon).then((name) => { if (id === run) place!.label = query = name; });
 		try {
-			const [feats, gyms] = await Promise.all([
+			const [feats, gyms, heights] = await Promise.all([
 				loadFeatures(p.lat, p.lon, RADIUS * 1.25, keep),
-				loadPlaces(p.lat, p.lon, RADIUS * 1.25, GYM_TAGS)
+				loadPlaces(p.lat, p.lon, RADIUS * 1.25, GYM_TAGS),
+				loadHeights(p.lat, p.lon, GRID).catch(() => undefined) // without heights the rest still scores
 			]);
-			const r = analyse([...feats, ...gyms]);
+			const r = analyse([...feats, ...gyms], heights);
 			if (id !== run) return;
 			result = r;
 			busy = false;
@@ -107,6 +129,112 @@
 		if (id === run) todo.forEach((t, i) => (t.times = times[i]));
 	}
 
+	function locate() {
+		error = '';
+		if (!navigator.geolocation) {
+			error = "This browser can't share your location.";
+			return;
+		}
+		navigator.geolocation.getCurrentPosition(
+			(pos) => go({ label: '', lat: pos.coords.latitude, lon: pos.coords.longitude }),
+			(e) => (error = `Couldn't get your location: ${e.message}`)
+		);
+	}
+
+	// The address and your settings live in the link, so it can be shared and a reload keeps them.
+	const ll = (p: Place) => `${+p.lat.toFixed(5)},${+p.lon.toFixed(5)}`;
+	function toQuery() {
+		const q = new URLSearchParams();
+		if (place) {
+			if (place.label) q.set('q', place.label);
+			q.set('ll', ll(place));
+		}
+		for (const c of ROWS) if (weights[c.id] !== c.weight) q.set(c.id, String(weights[c.id]));
+		for (const t of trips) q.append('to', `${ll(t.place)},${t.place.label}`);
+		if (limit !== 30) q.set('limit', String(limit));
+		const by = MODES.filter((m) => use[m.id]).map((m) => m.id);
+		if (by.length < MODES.length) q.set('by', by.join(','));
+		return q.toString().replaceAll('%2C', ',');
+	}
+
+	/** Reads a link made by toQuery; anything malformed is left at its default. */
+	function fromQuery(search: string) {
+		const q = new URLSearchParams(search);
+		const num = (v: string | null | undefined, lo: number, hi: number) => (v && +v >= lo && +v <= hi ? +v : undefined);
+		const at = (v: string): Place | undefined => {
+			const [lat, lon, ...label] = v.split(',');
+			const p = { lat: num(lat, -90, 90), lon: num(lon, -180, 180), label: label.join(',') };
+			return p.lat === undefined || p.lon === undefined ? undefined : (p as Place);
+		};
+		for (const c of ROWS) weights[c.id] = Math.round(num(q.get(c.id), 0, 10) ?? c.weight);
+		trips = q.getAll('to').flatMap((v) => at(v) ?? []).map((p) => ({ place: p }));
+		limit = Math.round(num(q.get('limit'), 5, 120) ?? 30);
+		if (q.has('by')) for (const m of MODES) use[m.id] = q.get('by')!.split(',').includes(m.id);
+		const p = at(`${q.get('ll')},${q.get('q') ?? ''}`);
+		if (p) go(p);
+	}
+
+	// Storage can be blocked (private browsing, strict cookie settings); the site works without it.
+	const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+	const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not kept */ } };
+
+	onMount(() => {
+		try {
+			saved = JSON.parse(stored('saved') ?? '[]').filter((s: Saved) => s?.place && s.scores && s.times);
+		} catch { /* unreadable: start a new shortlist */ }
+		fromQuery(location.search || (stored('setup') ?? '')); // a visit without a link picks up where you left off
+		ready = true;
+	});
+
+	$effect(() => {
+		const json = JSON.stringify(saved);
+		if (ready) store('saved', json);
+	});
+
+	$effect(() => {
+		const q = toQuery();
+		if (!ready) return;
+		const t = setTimeout(() => {
+			replaceState(q ? `?${q}` : location.pathname, {});
+			store('setup', q);
+		}, 400); // browsers throttle history updates, and a slider changes on every step
+		return () => clearTimeout(t);
+	});
+
+	function toggleSave() {
+		if (isSaved) saved = saved.filter((s) => ll(s.place) !== ll(place!));
+		else
+			saved.push({
+				place: { ...place! },
+				scores: result!.scores,
+				times: Object.fromEntries(trips.filter((t) => t.times !== undefined).map((t) => [ll(t.place), t.times ?? null]))
+			});
+	}
+
+	// Saved places need times to your places too, including ones you add later.
+	const asked = new Set<string>();
+	$effect(() => {
+		for (const s of saved)
+			for (const t of trips) {
+				const k = ll(t.place);
+				if (k in s.times || asked.has(`${ll(s.place)}>${k}`)) continue;
+				asked.add(`${ll(s.place)}>${k}`);
+				travelTimes(s.place, [t.place]).then(([x]) => (s.times[k] = x));
+			}
+	});
+
+	async function copyLink() {
+		try {
+			await navigator.clipboard.writeText(`${location.origin}${location.pathname}?${toQuery()}`);
+			copied = true;
+			setTimeout(() => (copied = false), 2000);
+		} catch {
+			error = "Couldn't copy the link. Copy it from the address bar instead.";
+		}
+	}
+
+	const isPreset = (name: string) => ROWS.every((c) => weights[c.id] === (PRESETS[name][c.id] ?? c.weight));
+
 	function addTrip(p: Place) {
 		tripQuery = '';
 		trips.push({ place: p });
@@ -118,7 +246,7 @@
 	<title>{place && score !== undefined ? `${score}/100 · ${place.label}` : 'Neighbourhood Score'}</title>
 	<meta
 		name="description"
-		content="Score any address from 0 to 100 for bike paths, trains, buses, parks, running paths, cheap groceries, your commute and more, weighted by what matters to you."
+		content="Score any address from 0 to 100 for bike paths, trains, buses, parks, quiet streets, hills, cheap groceries, your commute and more, weighted by what matters to you. Shortlist and compare places."
 	/>
 </svelte:head>
 
@@ -126,7 +254,7 @@
 	<section class="top">
 		<h1>Neighbourhood Score</h1>
 		<PlaceSearch id="q" label="Address" placeholder="Search an address…" button="Score" near={place} bind:value={query} onpick={go} />
-		<p class="hint">…or click anywhere on the map.</p>
+		<p class="hint">…or click anywhere on the map, or <button class="link" onclick={locate}>use where you are</button>.</p>
 
 		<div class="hero" aria-live="polite">
 			<div class="ring">
@@ -136,7 +264,15 @@
 				</svg>
 				<p><strong>{busy ? '…' : (score ?? '–')}</strong><span>out of 100</span></p>
 			</div>
-			<p class="place">{place?.label ?? 'Search an address to score it.'}</p>
+			<div>
+				<p class="place">{place ? place.label || 'Finding a name for this spot…' : 'Search an address to score it.'}</p>
+				{#if result}
+					<p class="actions">
+						<button class="link" aria-pressed={isSaved} onclick={toggleSave}>{isSaved ? '★ On your shortlist' : '☆ Add to shortlist'}</button>
+						<button class="link" onclick={copyLink}>{copied ? 'Link copied' : 'Copy link'}</button>
+					</p>
+				{/if}
+			</div>
 		</div>
 		{#if error}<p class="error" role="alert">{error}</p>{/if}
 	</section>
@@ -144,6 +280,11 @@
 	<section class="weights" aria-labelledby="weights-title">
 		<h2 id="weights-title">What matters to you</h2>
 		<p class="sub">Set how much each one counts. At 0 it's left out of the score and hidden from the map.</p>
+		<div class="presets" role="group" aria-label="Start from">
+			{#each Object.keys(PRESETS) as name}
+				<button aria-pressed={isPreset(name)} onclick={() => ROWS.forEach((c) => (weights[c.id] = PRESETS[name][c.id] ?? c.weight))}>{name}</button>
+			{/each}
+		</div>
 		<ul>
 			{#each ROWS as c (c.id)}
 				{@const s = scores?.[c.id]}
@@ -203,6 +344,11 @@
 				Lidl and similar), since there's no open price data.
 			</p>
 			<p>
+				Quiet streets looks at the nearest motorway, major or main road, busy street and railway line, and how far each one's noise
+				carries (about 300 m for a motorway, 50 m for a busy street). Tunnels don't count, and it can't see walls, traffic levels or
+				nightlife. Few hills is the average slope across the area, from a 90 m terrain model, so a single steep street can be missed.
+			</p>
+			<p>
 				Each place you go often is timed by the quickest way you'd travel: walking, cycling or driving on OpenStreetMap roads and
 				paths (driving assumes no traffic), or public transport leaving at 8 am on the next weekday. A trip gets full marks up to your
 				limit and zero at double it, and the category averages your trips.
@@ -211,10 +357,49 @@
 	</section>
 
 	<div class="map">
-		<MapView {center} {weights} {marks} onpick={(lon, lat) => go({ label: `Pin at ${lat.toFixed(5)}, ${lon.toFixed(5)}`, lon, lat })} />
+		<MapView {center} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
 	</div>
 
 	<section class="stats" aria-labelledby="stats-title">
+		{#if saved.length}
+			<div class="shortlist" role="region" aria-labelledby="shortlist-title">
+				<h2 id="shortlist-title">Your shortlist</h2>
+				<ol>
+					{#each ranked as s (ll(s.place))}
+						<li class:here={place && ll(s.place) === ll(place)}>
+							<b>{s.total}</b>
+							<button class="link" title={s.place.label} onclick={() => go({ ...s.place })}>{s.place.label}</button>
+							<button class="x" aria-label="Remove {s.place.label} from the shortlist"
+								onclick={() => (saved = saved.filter((x) => ll(x.place) !== ll(s.place)))}>×</button>
+						</li>
+					{/each}
+				</ol>
+				{#if saved.length > 1}
+					<details>
+						<summary>Compare side by side</summary>
+						<div class="scroll">
+							<table>
+								<thead>
+									<tr><td></td>{#each ranked as s, i (ll(s.place))}<th scope="col" title={s.place.label}>{i + 1}</th>{/each}</tr>
+								</thead>
+								<tbody>
+									{#each ROWS as c (c.id)}
+										{@const best = Math.max(...ranked.map((s) => s.all[c.id] ?? -1))}
+										<tr class:off={weights[c.id] === 0} style:--c={c.color}>
+											<th scope="row">{c.name}</th>
+											{#each ranked as s (ll(s.place))}
+												{@const v = s.all[c.id]}
+												<td class:best={v === best}>{v === undefined ? '–' : Math.round(v)}</td>
+											{/each}
+										</tr>
+									{/each}
+								</tbody>
+							</table>
+						</div>
+					</details>
+				{/if}
+			</div>
+		{/if}
 		<h2 id="stats-title">Within {fmtDist(RADIUS)}</h2>
 		{#if result}
 			{#each CATEGORIES as c (c.id)}
@@ -223,6 +408,12 @@
 					<ul>
 						{#each result.facts[c.id] as fact}<li>{fact}</li>{/each}
 					</ul>
+					{#if c.id === 'hills'}
+						<p class="credit">
+							Heights by <a href="https://open-meteo.com/">Open-Meteo.com</a> from the Copernicus programme's GLO-90 model
+							(<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)
+						</p>
+					{/if}
 					{#if c.id === 'groceries'}
 						{#each walks as w (w.shop)}
 							<p class="walk"><b>{w.why}:</b> {w.shop.name || 'Unnamed'}, {w.min} min walk ({fmtDist(w.m)})</p>
@@ -246,7 +437,8 @@
 			Data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors
 			(<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map tiles by <a href="https://openfreemap.org">OpenFreeMap</a>,
 			search by <a href="https://photon.komoot.io">Photon</a>, walking routes by <a href="https://routing.openstreetmap.de">FOSSGIS OSRM</a>,
-			travel times by <a href="https://transitous.org">Transitous</a> (<a href="https://transitous.org/sources/">sources</a>).
+			travel times by <a href="https://transitous.org">Transitous</a> (<a href="https://transitous.org/sources/">sources</a>),
+			ground heights by <a href="https://open-meteo.com/">Open-Meteo</a> (Copernicus GLO-90).
 			<br />Contact: <a href="mailto:launchniche.apps@gmail.com">launchniche.apps@gmail.com</a>
 		</footer>
 	</section>
@@ -315,6 +507,99 @@
 	}
 	.hint {
 		margin: 6px 0 0;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 2px 12px;
+		margin: 6px 0 0;
+		font-size: 12px;
+	}
+	.actions button {
+		white-space: nowrap;
+	}
+	.presets {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		margin: 0 0 16px;
+	}
+	.presets button {
+		padding: 3px 10px;
+		border: 1px solid var(--line);
+		border-radius: 999px;
+		background: #fff;
+		font: inherit;
+		font-size: 12px;
+		color: var(--ink);
+		cursor: pointer;
+	}
+	.presets [aria-pressed='true'] {
+		border-color: var(--ink);
+		background: var(--ink);
+		color: #fff;
+	}
+	.shortlist {
+		margin-bottom: 16px;
+	}
+	.shortlist ol {
+		margin: 8px 0 0;
+		padding: 0 0 0 20px;
+		font-size: 13px;
+	}
+	.shortlist li {
+		padding: 3px 0;
+	}
+	.shortlist li > * {
+		vertical-align: middle;
+	}
+	.shortlist li b {
+		display: inline-block;
+		width: 2.2em;
+		font-variant-numeric: tabular-nums;
+	}
+	.shortlist .link {
+		max-width: calc(100% - 4.5em);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-align: left;
+	}
+	.here .link {
+		font-weight: 600;
+	}
+	.scroll {
+		overflow-x: auto;
+	}
+	table {
+		margin-top: 8px;
+		border-collapse: collapse;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+	}
+	th,
+	td {
+		padding: 3px 6px;
+		text-align: right;
+		border-bottom: 1px solid var(--line);
+	}
+	tbody th {
+		text-align: left;
+		font-weight: normal;
+		white-space: nowrap;
+		border-left: 3px solid var(--c);
+	}
+	td.best {
+		font-weight: 700;
+	}
+	.link {
+		border: 0;
+		padding: 0;
+		background: none;
+		font: inherit;
+		color: inherit;
+		text-decoration: underline;
+		cursor: pointer;
 	}
 	.hero {
 		display: flex;
@@ -458,6 +743,11 @@
 		margin: 0;
 		padding: 0;
 		font-size: 13px;
+		color: var(--ink-2);
+	}
+	.credit {
+		margin: 4px 0 0;
+		font-size: 11px;
 		color: var(--ink-2);
 	}
 	.walk {

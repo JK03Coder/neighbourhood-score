@@ -1,6 +1,8 @@
 # Neighbourhood Score
 
-Type an address (or click the map) and get a 0–100 score for how good the location is. The map shows what's within 1 km, which is about a 15-minute walk. The side panels show the stats, and sliders let you set how much each thing matters to you.
+Type an address (or click the map, or use where you are) and get a 0–100 score for how good the location is. The map shows what's within 1 km, which is about a 15-minute walk. The side panels show the stats, and sliders let you set how much each thing matters to you, or start from a preset (Car-free, Family, Active).
+
+Add the places you're considering to a shortlist to rank and compare them side by side; the ranking updates as you change the sliders. The link in the address bar holds the address and your settings, so you can share it, and the site remembers your settings and shortlist in your browser.
 
 | Category | What's measured |
 | --- | --- |
@@ -9,6 +11,8 @@ Type an address (or click the map) and get a 0–100 score for how good the loca
 | Trains & trams | distance to the nearest station or stop, and how many there are |
 | Buses | distance to the nearest stop, and how many there are |
 | Parks & green space | share of the area that is parks or woods, and distance to the nearest one |
+| Quiet streets | distance to the nearest motorway, major or main road, busy street and railway line, against how far each one's noise carries |
+| Few hills | average slope across the area, from ground heights 250 m apart |
 | Running paths | km of paths through parks and woods |
 | Gyms & sports centres | distance to the nearest gym, sports centre or outdoor gym, and how many there are |
 | Cheap groceries | walk to the nearest supermarket and the nearest budget chain (with real walking routes) |
@@ -26,6 +30,7 @@ Everything is open source:
 - [Photon](https://photon.komoot.io) for address search, and for gyms, which the vector tiles leave out.
 - [FOSSGIS OSRM](https://routing.openstreetmap.de) for walking routes to supermarkets.
 - [Transitous](https://transitous.org) (open-source MOTIS) for commute times by public transport, walking, cycling and driving.
+- [Open-Meteo](https://open-meteo.com) (open source) for ground heights, from the Copernicus GLO-90 terrain model.
 
 No API keys are needed.
 
@@ -59,15 +64,16 @@ The free services have terms; this is how the site meets them:
 - **Contact email:** launchniche.apps@gmail.com is in the page footer, as both [FOSSGIS](https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/) and [Transitous](https://transitous.org/api/) require. Update it there if it changes.
 - **Open source and non-commercial:** the code is public under the MIT licence and the site is non-commercial, as [Transitous](https://transitous.org/api/) requires. Contact them before going over about 720 trip lookups a day; each place you go often costs one lookup per scored address.
 - **FOSSGIS** allows one request a second (the site spaces its requests) and isn't for high-traffic websites.
+- **Open-Meteo** is free for non-commercial use with credit to it and the Copernicus programme, which sits next to the hills stats and in the footer. It counts each of the 49 height samples as a call (600 a minute, 10,000 a day, per visitor), so someone scoring more than about a dozen places a minute gets scores without hills until the limit resets.
 
 ## Code
 
 - `src/lib/score.ts`: the categories, their tile selectors (one definition is used for both scoring and drawing), and the scoring.
-- `src/lib/tiles.ts`: fetches and decodes the vector tiles around a point, and looks up gyms in Photon.
+- `src/lib/tiles.ts`: fetches and decodes the vector tiles around a point, looks up gyms in Photon and ground heights in Open-Meteo.
 - `src/lib/travel.ts`: commute times (Transitous) and walking routes (FOSSGIS OSRM, one request a second).
 - `src/lib/PlaceSearch.svelte`: the address search box, used for the address and for places you go often.
 - `src/lib/MapView.svelte`: the map.
-- `src/routes/+page.svelte`: search, score, sliders and stats.
+- `src/routes/+page.svelte`: search, score, sliders, stats, the shortlist, and the settings kept in the link and in browser storage.
 
 ## Known limits
 
@@ -76,7 +82,9 @@ The free services have terms; this is how the site meets them:
 - **Bus route lines and painted (unprotected) bike lanes** are not in the vector tiles. Bus stops and separated cycleways are. Adding them would need the Overpass API, whose public servers were overloaded during development (15–46 s responses and frequent 502 errors).
 - **Gyms** are looked up in Photon by OpenStreetMap tag, because the vector tiles leave them out. Photon returns at most 50 per lookup, which only matters in the very densest areas.
 - **Commute times** assume leaving at 8 am on the next weekday, in your own time zone, so the hour is off when you score places abroad. Driving times assume no traffic. Walking, cycling or driving trips over two hours show as "–".
-- **Your places and preferences** reset when you reload the page.
+- **Your shortlist** is kept in this browser only. Shared links carry the address and settings, not the shortlist.
+- **Quiet streets** goes by distance alone. It can't see noise walls, buildings in between, traffic levels, flight paths or nightlife.
+- **Hills** come from a 90 m terrain model sampled every 250 m, so a short steep street can be missed. The model includes some buildings and trees, which is why flat cities still show a small average slope.
 - **Shared public services:** Photon, OSRM and OpenFreeMap are free under fair-use policies. That's fine for a personal or low-traffic site. For real traffic, self-host Photon and OSRM (both open source) or add caching.
 - **Map data quality:** scores are only as complete as OpenStreetMap is in that area.
 
