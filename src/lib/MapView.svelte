@@ -84,6 +84,9 @@
 					mm.addImage(`ns-${c.id}`, img, { pixelRatio: 3 });
 				}));
 				mm.addSource('marks', { type: 'geojson', data: marks });
+				// Positron's water is grey; OpenStreetMap's light blue reads as water and stays paler than the bike paths.
+				mm.setPaintProperty('water', 'fill-color', '#aad3df');
+				mm.setPaintProperty('waterway', 'line-color', '#aad3df');
 				const below = mm.getStyle().layers.find((l) => l.type === 'symbol')?.id; // keep street names on top
 				const roads = mm.getStyle().layers.find((l) => 'source-layer' in l && l['source-layer'] === 'transportation')?.id;
 				// Areas and lines go under the base labels; points, labels and the overlay go on top.
