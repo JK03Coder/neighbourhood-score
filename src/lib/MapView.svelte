@@ -6,6 +6,7 @@
 	import type { ExpressionSpecification, FilterSpecification } from '@maplibre/maplibre-gl-style-spec';
 	import type { FeatureCollection } from 'geojson';
 	import { onMount } from 'svelte';
+	import { Eye, EyeOff } from 'lucide-static';
 	import { CATEGORIES, RADIUS, toFilter, type Where } from '#lib/score.ts';
 
 	type Props = {
@@ -19,6 +20,12 @@
 	let el: HTMLDivElement;
 	let map = $state<Map>();
 	let wide = $state(false); // the prerendered page can't know the screen size
+	// Hidden from the map only: unlike an importance of 0, the category still counts towards the score.
+	let hidden = $state<string[]>([]);
+	function toggle(id: string) {
+		hidden = hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id];
+		try { localStorage.setItem('hidden', JSON.stringify(hidden)); } catch { /* storage blocked: not remembered */ }
+	}
 	const INK = '#191919';
 	const STATIONS: Where = [{ class: ['railway'], subclass: ['station', 'halt', 'subway'] }];
 	const zoomed = (lo: number, hi: number): ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 12, lo, 16, hi];
@@ -51,6 +58,7 @@
 
 	onMount(() => {
 		wide = matchMedia('(min-width: 961px)').matches;
+		try { hidden = JSON.parse(localStorage.getItem('hidden') ?? '[]'); } catch { /* start with everything shown */ }
 		let m: Map | undefined;
 		import('maplibre-gl').then((ml) => {
 			ml.setWorkerUrl(workerUrl);
@@ -122,7 +130,7 @@
 		if (!map) return;
 		for (const c of CATEGORIES)
 			for (const id of [c.id, `${c.id}-lines`, `${c.id}-labels`])
-				if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', weights[c.id] > 0 ? 'visible' : 'none');
+				if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', weights[c.id] > 0 && !hidden.includes(c.id) ? 'visible' : 'none');
 	});
 
 	$effect(() => {
@@ -141,13 +149,17 @@
 	<div class="map" bind:this={el} role="region" aria-label="Map. Click anywhere to score that spot."></div>
 	<!-- Open on wide screens; on phones it would cover much of the map. -->
 	<details class="key" open={wide}>
-		<summary>Key</summary>
+		<summary>Key <span>· tap to show or hide</span></summary>
 		<ul>
 			{#each CATEGORIES.filter((c) => c.layer !== 'elevation' && weights[c.id] > 0) as c (c.id)}
+				{@const shown = !hidden.includes(c.id)}
 				<li>
-					{#if c.layer === 'poi'}{@html badge(c, 18)}
-					{:else}<i class={c.layer} style:--c={c.id === 'quiet' ? '#cdcdcd' : c.color}></i>{/if}
-					{c.id === 'quiet' ? 'Noisy roads and railways' : c.name}
+					<button aria-pressed={shown} onclick={() => toggle(c.id)} title={shown ? 'Hide from the map' : 'Show on the map'}>
+						{#if c.layer === 'poi'}{@html badge(c, 18)}
+						{:else}<i class={c.layer} style:--c={c.id === 'quiet' ? '#cdcdcd' : c.color}></i>{/if}
+						<span class="label">{c.id === 'quiet' ? 'Noisy roads and railways' : c.name}</span>
+						<span class="eye" aria-hidden="true">{@html shown ? Eye : EyeOff}</span>
+					</button>
 				</li>
 			{/each}
 		</ul>
@@ -177,6 +189,10 @@
 		cursor: pointer;
 		font-weight: 600;
 	}
+	summary span {
+		font-weight: normal;
+		color: #666;
+	}
 	.key ul {
 		list-style: none;
 		margin: 6px 0 0;
@@ -184,12 +200,35 @@
 		display: grid;
 		gap: 4px;
 	}
-	.key li {
+	.key button {
 		display: flex;
 		align-items: center;
 		gap: 8px;
+		width: 100%;
+		margin: 0;
+		padding: 2px 0;
+		border: 0;
+		background: none;
+		font: inherit;
+		color: inherit;
+		text-align: left;
+		cursor: pointer;
 	}
-	.key li > :global(svg),
+	.key [aria-pressed='false'] > :not(.eye) {
+		opacity: 0.4;
+	}
+	.label {
+		flex: 1;
+	}
+	.eye {
+		display: inline-flex;
+		color: #666;
+	}
+	.eye :global(svg) {
+		width: 14px;
+		height: 14px;
+	}
+	.key button > :global(svg),
 	.key i {
 		flex: none;
 		width: 18px;
