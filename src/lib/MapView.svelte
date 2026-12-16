@@ -107,9 +107,9 @@
 				for (const [id, where] of [['rail', STATIONS], ['groceries', CATEGORIES.find((c) => c.id === 'groceries')!.where]] as const)
 					mm.addLayer({ id: `${id}-labels`, type: 'symbol', ...tiles('poi', where), minzoom: 14,
 						layout: { 'text-field': ['get', 'name'], 'text-optional': true, ...label('Noto Sans Regular', 11) }, paint: halo });
-				mm.addLayer({ id: 'marks-radius', type: 'line', ...mark('radius'),
+				mm.addLayer({ id: 'spot-radius', type: 'line', ...mark('radius'),
 					paint: { 'line-color': INK, 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } });
-				mm.addLayer({ id: 'marks-route', type: 'line', ...mark('route'), layout: { 'line-cap': 'round' },
+				mm.addLayer({ id: 'walks', type: 'line', ...mark('route'), layout: { 'line-cap': 'round' },
 					paint: { 'line-color': INK, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
 				// Routes to your places, named after the commute category so they show and hide with it.
 				mm.addLayer({ id: 'commute', type: 'line', ...mark('trip-ride'), layout: { 'line-cap': 'round', 'line-join': 'round' },
@@ -120,9 +120,9 @@
 					layout: { 'icon-image': 'ns-commute', 'icon-size': 1.1, 'icon-allow-overlap': true, 'text-field': ['get', 'text'],
 						'text-allow-overlap': true, ...label('Noto Sans Bold', 12) },
 					paint: { ...halo, 'text-halo-width': 2 } });
-				mm.addLayer({ id: 'marks-center', type: 'circle', ...mark('center'),
+				mm.addLayer({ id: 'spot', type: 'circle', ...mark('center'),
 					paint: { 'circle-color': INK, 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
-				mm.addLayer({ id: 'marks-label', type: 'symbol', ...mark('label'),
+				mm.addLayer({ id: 'walks-labels', type: 'symbol', ...mark('label'),
 					layout: { 'text-field': ['get', 'text'], 'text-allow-overlap': true, ...label('Noto Sans Bold', 12), 'text-anchor': 'bottom', 'text-offset': [0, -1.1] },
 					paint: { ...halo, 'text-halo-width': 2 } });
 				map = mm;
@@ -139,12 +139,37 @@
 		return () => m?.remove();
 	});
 
+	/** Map layers each key entry shows and hides. */
+	const layersOf = (id: string) => (id === 'spot' ? ['spot', 'spot-radius'] : [id, `${id}-lines`, `${id}-labels`]);
 	$effect(() => {
 		if (!map) return;
-		for (const c of [...CATEGORIES, COMMUTE])
-			for (const id of [c.id, `${c.id}-lines`, `${c.id}-labels`])
-				if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', weights[c.id] > 0 && !hidden.includes(c.id) ? 'visible' : 'none');
+		// A category at importance 0 is off the map whatever the key says; the supermarket walks go with groceries.
+		const scored: [string, boolean][] = [
+			...[...CATEGORIES, COMMUTE].map((c): [string, boolean] => [c.id, weights[c.id] > 0]),
+			['walks', weights.groceries > 0],
+			['spot', true]
+		];
+		for (const [id, on] of scored)
+			for (const l of layersOf(id))
+				if (map.getLayer(l)) map.setLayoutProperty(l, 'visibility', on && !hidden.includes(id) ? 'visible' : 'none');
 	});
+
+	// Everything drawn on the map has a row in the key: a swatch drawn like it, a name and a show/hide switch.
+	const sw = (kind: string, color: string) => `<i class="${kind}" style="--c:${color}"></i>`;
+	const has = (kind: string) => marks.features.some((f) => f.properties?.kind === kind);
+	const keyRows = $derived([
+		...CATEGORIES.filter((c) => c.layer !== 'elevation' && c.layer !== 'away' && weights[c.id] > 0).map((c) => ({
+			id: c.id,
+			label: c.id === 'quiet' ? 'Noisy roads and railways' : c.name,
+			swatch:
+				c.layer === 'poi' ? badge(c, 18) + (c.lines ? sw('line short', c.color) : '')
+				: c.id === 'quiet' ? sw('band', '#cdcdcd')
+				: sw(c.layer === 'landcover' ? 'area' : 'line', c.color)
+		})),
+		...(weights.groceries > 0 && has('route') ? [{ id: 'walks', label: 'Walks to the nearest supermarkets', swatch: sw('dots', INK) }] : []),
+		...(weights.commute > 0 && has('trip') ? [{ id: 'commute', label: 'Your places, and the way there', swatch: badge(COMMUTE, 18) }] : []),
+		...(has('center') ? [{ id: 'spot', label: 'Your spot, and 1 km around it', swatch: sw('ring', INK) }] : [])
+	]);
 
 	$effect(() => {
 		(map?.getSource('marks') as GeoJSONSource | undefined)?.setData(marks);
@@ -173,27 +198,16 @@
 	<details class="key" open={wide}>
 		<summary>Key <span>· tap to show or hide</span></summary>
 		<ul>
-			{#each CATEGORIES.filter((c) => c.layer !== 'elevation' && c.layer !== 'away' && weights[c.id] > 0) as c (c.id)}
-				{@const shown = !hidden.includes(c.id)}
+			{#each keyRows as row (row.id)}
+				{@const shown = !hidden.includes(row.id)}
 				<li>
-					<button aria-pressed={shown} onclick={() => toggle(c.id)} title={shown ? 'Hide from the map' : 'Show on the map'}>
-						{#if c.layer === 'poi'}{@html badge(c, 18)}
-						{:else}<i class={c.layer} style:--c={c.id === 'quiet' ? '#cdcdcd' : c.color}></i>{/if}
-						<span class="label">{c.id === 'quiet' ? 'Noisy roads and railways' : c.name}</span>
+					<button aria-pressed={shown} onclick={() => toggle(row.id)} title={shown ? 'Hide from the map' : 'Show on the map'}>
+						<span class="sw" aria-hidden="true">{@html row.swatch}</span>
+						<span class="label">{row.label}</span>
 						<span class="eye" aria-hidden="true">{@html shown ? Eye : EyeOff}</span>
 					</button>
 				</li>
 			{/each}
-			{#if weights.commute > 0 && marks.features.some((f) => f.properties?.kind === 'trip')}
-				{@const shown = !hidden.includes('commute')}
-				<li>
-					<button aria-pressed={shown} onclick={() => toggle('commute')} title={shown ? 'Hide from the map' : 'Show on the map'}>
-						{@html badge(COMMUTE, 18)}
-						<span class="label">Your places, and the way there</span>
-						<span class="eye" aria-hidden="true">{@html shown ? Eye : EyeOff}</span>
-					</button>
-				</li>
-			{/if}
 		</ul>
 	</details>
 </div>
@@ -214,6 +228,9 @@
 		border-radius: 8px;
 		background: rgba(255, 255, 255, 0.94);
 		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+		max-height: calc(100% - 20px);
+		overflow-y: auto; /* on short maps the key scrolls rather than running off the bottom */
+		box-sizing: border-box;
 		font: 12px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif;
 		color: #191919;
 	}
@@ -260,20 +277,48 @@
 		width: 14px;
 		height: 14px;
 	}
-	.key button > :global(svg),
-	.key i {
+	.sw {
+		display: inline-flex;
 		flex: none;
+		align-items: center;
+		justify-content: center;
+		gap: 2px;
+		width: 34px;
+	}
+	.sw :global(svg) {
 		width: 18px;
 		height: 18px;
 	}
-	.key i {
-		background: var(--c); /* a line: a short thick stroke */
+	.sw :global(i) {
+		flex: none;
+		width: 18px;
 		height: 4px;
 		border-radius: 2px;
+		background: var(--c);
 	}
-	.key i.landcover {
+	.sw :global(i.short) {
+		width: 12px;
+	}
+	.sw :global(i.band) {
+		height: 9px;
+	}
+	.sw :global(i.area) {
 		height: 12px;
 		border-radius: 3px;
 		background: color-mix(in srgb, var(--c) 30%, #fff);
+	}
+	.sw :global(i.dots) {
+		height: 0;
+		border-top: 3px dotted var(--c);
+		border-radius: 0;
+		background: none;
+	}
+	.sw :global(i.ring) {
+		width: 14px;
+		height: 14px;
+		box-sizing: border-box;
+		border: 1.5px dashed var(--c);
+		border-radius: 50%;
+		background: radial-gradient(var(--c) 0 2.5px, transparent 3px);
 	}
 </style>
