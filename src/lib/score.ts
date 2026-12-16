@@ -1,4 +1,4 @@
-import { Bike, Briefcase, Bus, Cross, Dumbbell, Footprints, Mountain, School, ShoppingCart, TrainFront, Trees, Utensils, VolumeX } from 'lucide-static';
+import { Bike, Briefcase, Bus, Cross, Dumbbell, Footprints, Mountain, Route, School, ShoppingCart, TrainFront, Trees, Utensils, VolumeX } from 'lucide-static';
 import type { Feat, P } from './tiles.ts';
 
 export const RADIUS = 1000; // metres: about a 15-minute walk
@@ -45,17 +45,23 @@ const LOUD: { name: string; reach: number; where: Where[number] }[] = [
 	{ name: 'Railway line', reach: 150, where: { class: ['rail'], service: [null] } }
 ];
 
+/** Bike share stations, in the tiles and, around your places, in Photon. */
+export const DOCKS = { class: ['bicycle_rental'] };
+export const DOCK_TAGS = { amenity: ['bicycle_rental'] };
+
 /** Looked up in Photon, not the tiles: OpenMapTiles leaves gyms (leisure=fitness_centre) out. */
 export const GYM_TAGS = { leisure: ['fitness_centre', 'sports_centre', 'fitness_station'] };
 
 // Each hue carries a white icon on the map, so all are dark enough for 3:1 contrast with white (score.test.ts checks).
 // Quiet streets, scored on what's absent, and hills, which have no map layer, take ink.
 export const CATEGORIES: Category[] = [
-	{ id: 'cycling', name: 'Protected bike paths', color: '#1c6fd1', icon: Bike, weight: 5, layer: 'transportation',
+	{ id: 'cycling', name: 'Protected bike paths', color: '#1c6fd1', icon: Route, weight: 5, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['cycleway'] }, { class: ['path'], bicycle: ['designated'] }] },
 	{ id: 'rail', name: 'Trains & trams', color: '#6741d9', icon: TrainFront, weight: 5, layer: 'poi',
 		where: [{ class: ['railway'], subclass: ['station', 'halt', 'subway', 'tram_stop'] }],
 		lines: [{ class: ['rail', 'transit'], service: [null] }] },
+	// Docking stations; OpenStreetMap tags the odd dockless drop-off point the same way.
+	{ id: 'bikeshare', name: 'Bike share docks', color: '#4f7d0b', icon: Bike, weight: 2, layer: 'poi', where: [DOCKS] },
 	{ id: 'bus', name: 'Buses', color: '#d9480f', icon: Bus, weight: 4, layer: 'poi', where: [{ class: ['bus'] }] },
 	{ id: 'parks', name: 'Parks & green space', color: '#2b8a3e', icon: Trees, weight: 5, layer: 'landcover',
 		where: [{ subclass: ['park', 'recreation_ground', 'village_green'] }, { class: ['wood'] }] },
@@ -214,6 +220,10 @@ export function analyse(feats: Feat[], heights?: number[]): Result {
 		`${runKm.toFixed(1)} km of footpaths and trails in total`
 	];
 
+	const docks = pois(cat('bikeshare'), true);
+	scores.bikeshare = poiScore(docks, 3);
+	facts.bikeshare = [docks[0] ? `Nearest: ${at(docks[0])}` : 'No bike share docks nearby', `Docks within 1 km: ${within(docks)}`];
+
 	const gyms = pois(cat('gyms')); // not unique by name: chains often have two branches a short walk apart
 	scores.gyms = poiScore(gyms, 3);
 	facts.gyms = [gyms[0] ? `Nearest: ${at(gyms[0])}` : 'No gyms nearby', `Gyms and sports centres within 1 km: ${within(gyms)}`];
@@ -257,9 +267,9 @@ export function total(scores: Record<string, number>, weights: Record<string, nu
 /** Starting points for the sliders; anything not listed keeps its default. */
 export const PRESETS: Record<string, Record<string, number>> = {
 	Balanced: {},
-	'Car-free': { commute: 8, cycling: 8, rail: 9, bus: 7, groceries: 7, health: 5, hills: 4, quiet: 2, gyms: 2, schools: 1 },
+	'Car-free': { commute: 8, cycling: 8, bikeshare: 6, rail: 9, bus: 7, groceries: 7, health: 5, hills: 4, quiet: 2, gyms: 2, schools: 1 },
 	Family: { schools: 9, parks: 9, quiet: 7, health: 6, groceries: 6, hills: 3, cycling: 3, food: 2, gyms: 1 },
-	Active: { running: 9, gyms: 8, cycling: 8, parks: 8, groceries: 4, bus: 3, schools: 1 }
+	Active: { running: 9, gyms: 8, cycling: 8, bikeshare: 4, parks: 8, groceries: 4, bus: 3, schools: 1 }
 };
 
 /** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */

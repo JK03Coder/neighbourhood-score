@@ -7,7 +7,7 @@
 	import { loadFeatures, loadHeights, loadPlaces } from '#lib/tiles.ts';
 	import { osrm, travelTimes, type Routes } from '#lib/travel.ts';
 	import {
-		analyse, CATEGORIES, COMMUTE, commuteScore, fastest, fmtDist, fmtMin, GRID, GYM_TAGS, keep, MODES, PRESETS, RADIUS, total, walkMin,
+		analyse, CATEGORIES, COMMUTE, commuteScore, DOCK_TAGS, fastest, fmtDist, fmtMin, GRID, GYM_TAGS, keep, MODES, PRESETS, RADIUS, total, walkMin,
 		type Mode, type Result, type Shop, type Times
 	} from '#lib/score.ts';
 
@@ -31,6 +31,7 @@
 	let saved = $state<Saved[]>([]);
 	let copied = $state(false);
 	let fit = $state<[number, number][]>(); // points the map zooms out to show
+	let docks = $state<Record<string, { d: number; name: string } | null | undefined>>({}); // nearest bike share dock to each of your places, by ll(); null: none; undefined: looking
 
 	/** Map scores plus a commute score from these trip times, once there are any. */
 	function withCommute(map: Record<string, number>, times: (Times | null | undefined)[]): Record<string, number> {
@@ -237,6 +238,22 @@
 			}
 	});
 
+	// Whether you could take a share bike: the nearest dock to each place you go, once per place.
+	const DOCK_REACH = 500; // metres: about a 6-minute walk
+	$effect(() => {
+		for (const t of trips) {
+			const k = ll(t.place);
+			if (k in docks) continue;
+			docks[k] = undefined;
+			loadPlaces(t.place.lat, t.place.lon, DOCK_REACH, DOCK_TAGS)
+				.then((fs) => {
+					const near = fs.map((f) => ({ d: Math.hypot(...f.geom[0][0]), name: f.p.name as string })).sort((a, b) => a.d - b.d)[0];
+					docks[k] = near && near.d <= DOCK_REACH ? near : null;
+				})
+				.catch(() => delete docks[k]); // try again next time
+		}
+	});
+
 	async function copyLink() {
 		try {
 			await navigator.clipboard.writeText(`${location.origin}${location.pathname}?${toQuery()}`);
@@ -327,6 +344,12 @@
 													disabled={!t.routes?.[m.id]} title="Show this route on the map" onclick={() => showRoute(t, m.id)}>{m.name} {fmtMin(t.times[m.id])}</button>
 											{/each}
 										</p>
+										{#if weights.bikeshare > 0 && docks[ll(t.place)] !== undefined}
+											{@const dock = docks[ll(t.place)]}
+											<p class="dock">
+												{dock ? `Bike share dock ${fmtDist(dock.d)} away${dock.name ? ` (${dock.name})` : ''}` : `No bike share dock within ${fmtDist(DOCK_REACH)}`}
+											</p>
+										{/if}
 									{:else}
 										<p class="modes">
 											{t.times === null
@@ -359,7 +382,8 @@
 			<p>
 				Everything comes from OpenStreetMap, so it's only as complete as the local map. "Protected" bike paths are ones mapped as
 				separate cycleways. Running paths are footpaths through parks and woods. Budget supermarkets are spotted by chain name (Aldi,
-				Lidl and similar), since there's no open price data.
+				Lidl and similar), since there's no open price data. Bike share docks are mapped docking stations, such as Santander
+				Cycles in London; each place you go often also shows its nearest dock, within {fmtDist(DOCK_REACH)}.
 			</p>
 			<p>
 				Quiet streets looks at the nearest motorway, major or main road, busy street and railway line, and how far each one's noise
@@ -877,6 +901,10 @@
 	.best {
 		color: var(--ink);
 		font-weight: 600;
+	}
+	.dock {
+		font-size: 12px;
+		color: var(--ink-2);
 	}
 	.unused {
 		text-decoration: line-through;

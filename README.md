@@ -14,6 +14,7 @@ Add the places you're considering to a shortlist to rank and compare them side b
 | Quiet streets | distance to the nearest motorway, major or main road, busy street and railway line, against how far each one's noise carries |
 | Few hills | average slope across the area, from ground heights 250 m apart |
 | Running paths | km of paths through parks and woods |
+| Bike share docks | distance to the nearest docking station and how many there are; each place you go often also shows its nearest dock |
 | Gyms & sports centres | distance to the nearest gym, sports centre or outdoor gym, and how many there are |
 | Cheap groceries | walk to the nearest supermarket and the nearest budget chain (with real walking routes) |
 | Cafés & restaurants, Healthcare, Schools & childcare | distance to the nearest, and how many there are |
