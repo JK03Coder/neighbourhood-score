@@ -13,8 +13,18 @@
 
 	type Walk = { shop: Shop; why: string; m: number; min: number; line: [number, number][] };
 	type Trip = { place: Place; times?: Times | null; routes?: Routes; show?: Mode }; // null: the lookup failed; show: the route on the map
-	type Saved = { place: Place; scores: Record<string, number>; times: Record<string, Times | null | undefined> }; // times by trip, keyed by ll(); undefined: looking
-	type List = { name: string; places: Saved[] };
+	type Saved = {
+		place: Place;
+		scores: Record<string, number>;
+		times: Record<string, Times | null | undefined>; // by trip, keyed by ll(); undefined: looking
+		rent?: number | null; // as typed, per the list's `per`; no currency, it's the number on the listing
+		beds?: number | null; // 0 is a studio
+	};
+	type List = { name: string; places: Saved[]; per?: 'month' | 'week' };
+	const BEDS = ['Studio', '1 bed', '2 beds', '3 beds', '4 beds', '5+ beds'];
+	const rentOf = (s: Saved) => (s.rent && s.rent > 0 ? s.rent : undefined);
+	/** Score points per 100 of rent: higher is better value. */
+	const value = (total: number, s: Saved) => (rentOf(s) ? Math.round((total / rentOf(s)!) * 1000) / 10 : undefined);
 
 	const ROWS = [COMMUTE, ...CATEGORIES];
 	let query = $state('');
@@ -48,10 +58,12 @@
 		list.places
 			.map((s) => {
 				const all = withCommute(s.scores, trips.map((t) => s.times[ll(t.place)]));
-				return { ...s, all, total: total(all, weights) };
+				return { ...s, src: s, all, total: total(all, weights) }; // src: the saved place itself, for editing its rent
 			})
 			.sort((a, b) => b.total - a.total)
 	);
+	const cheapest = $derived(Math.min(...ranked.map((s) => rentOf(s.src) ?? Infinity)));
+	const bestValue = $derived(Math.max(...ranked.map((s) => value(s.total, s.src) ?? -1)));
 	const isSaved = $derived(!!place && list.places.some((s) => ll(s.place) === ll(place!)));
 	const score = $derived(scores && total(scores, weights));
 	const center = $derived<[number, number] | undefined>(place && [place.lon, place.lat]);
@@ -215,7 +227,7 @@
 			const valid = (ps: Saved[] = []) => ps.filter((s) => s?.place && s.scores && s.times);
 			const kept = JSON.parse(stored('lists') ?? 'null');
 			if (kept?.lists?.length) {
-				lists = kept.lists.map((l: List) => ({ name: String(l.name || 'List'), places: valid(l.places) }));
+				lists = kept.lists.map((l: List) => ({ name: String(l.name || 'List'), places: valid(l.places), per: l.per === 'week' ? 'week' : 'month' }));
 				active = Math.min(Math.max(0, kept.active | 0), lists.length - 1);
 			} else lists[0].places = valid(JSON.parse(stored('saved') ?? '[]')); // the single shortlist of earlier versions
 		} catch { /* unreadable: start a new shortlist */ }
@@ -407,7 +419,7 @@
 
 	<div class="map">
 		<MapView {center} {fit} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
-		{#if comparing && ranked.length > 1}
+		{#if comparing && ranked.length}
 			<div class="compare" role="dialog" aria-labelledby="compare-title">
 				<div class="compare-head">
 					<h2 id="compare-title">{list.name}</h2>
@@ -427,6 +439,35 @@
 							</tr>
 						</thead>
 						<tbody>
+							<tr class="money">
+								<th scope="row">
+									<label for="per">Rent per</label>
+									<select id="per" bind:value={list.per}><option value="month">month</option><option value="week">week</option></select>
+								</th>
+								{#each ranked as s (ll(s.place))}
+									<td class:best={ranked.length > 1 && rentOf(s.src) === cheapest}>
+										<input type="number" min="0" step="10" placeholder="Add" bind:value={s.src.rent} aria-label="Rent for {s.place.label}" />
+									</td>
+								{/each}
+							</tr>
+							<tr class="money">
+								<th scope="row">Bedrooms</th>
+								{#each ranked as s (ll(s.place))}
+									<td>
+										<select bind:value={s.src.beds} aria-label="Bedrooms at {s.place.label}">
+											<option value={null}>–</option>
+											{#each BEDS as b, i}<option value={i}>{b}</option>{/each}
+										</select>
+									</td>
+								{/each}
+							</tr>
+							<tr class="money">
+								<th scope="row" title="Total score for each 100 of rent">Score per 100 of rent</th>
+								{#each ranked as s (ll(s.place))}
+									{@const v = value(s.total, s.src)}
+									<td class:best={ranked.length > 1 && v !== undefined && v === bestValue}>{v ?? '–'}</td>
+								{/each}
+							</tr>
 							{#each ROWS as c (c.id)}
 								{@const best = Math.max(...ranked.map((s) => s.all[c.id] ?? -1))}
 								<tr class:off={weights[c.id] === 0} style:--c={c.color}>
@@ -440,7 +481,10 @@
 						</tbody>
 					</table>
 				</div>
-				<p class="hint">Best in each row is highlighted. Faded rows count for nothing in your score.</p>
+				<p class="hint">
+					Type the rent from each listing to see value for money: score per 100 of rent, where higher is better. Best in each row is
+					highlighted; faded rows count for nothing in your score. Rents stay in this browser.
+				</p>
 			</div>
 		{/if}
 	</div>
@@ -513,14 +557,13 @@
 						<li class:here={place && ll(s.place) === ll(place)}>
 							<b>{s.total}</b>
 							<button class="link" title={s.place.label} onclick={() => go({ ...s.place })}>{s.place.label}</button>
+							{#if rentOf(s)}<span class="rent">{rentOf(s)!.toLocaleString()}/{list.per === 'week' ? 'wk' : 'mo'}</span>{/if}
 							<button class="x" aria-label="Remove {s.place.label} from {list.name}"
 								onclick={() => (list.places = list.places.filter((x) => ll(x.place) !== ll(s.place)))}>×</button>
 						</li>
 					{/each}
 				</ol>
-				{#if list.places.length > 1}
-					<button class="compare-open" onclick={() => (comparing = true)}>Compare side by side</button>
-				{/if}
+				<button class="compare-open" onclick={() => (comparing = true)}>{list.places.length > 1 ? 'Compare & add rents' : 'Add rent & details'}</button>
 			{:else}
 				<p class="sub">Score an address, then tap “☆ Add to {list.name}” under the score. Lists rank their places by your sliders.</p>
 			{/if}
@@ -662,6 +705,40 @@
 		font: inherit;
 		font-size: 13px;
 		color: var(--ink);
+	}
+	.money {
+		--c: #191919;
+	}
+	.money input,
+	.money select {
+		width: 100%;
+		max-width: 110px;
+		box-sizing: border-box;
+		padding: 3px 6px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: #fff;
+		font: inherit;
+		text-align: right;
+	}
+	.money th select {
+		width: auto;
+		margin-left: 4px;
+		text-align: left;
+	}
+	.money:nth-child(3) td {
+		font-weight: 600;
+	}
+	.money:nth-child(3) th,
+	.money:nth-child(3) td {
+		border-bottom: 2px solid var(--line); /* money above, scores below */
+	}
+	.shortlist .rent {
+		margin-left: 6px;
+		font-size: 12px;
+		color: var(--ink-2);
+		vertical-align: middle;
+		font-variant-numeric: tabular-nums;
 	}
 	.compare-open {
 		margin-top: 10px;
