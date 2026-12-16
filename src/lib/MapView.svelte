@@ -15,8 +15,9 @@
 		weights: Record<string, number>;
 		marks: FeatureCollection; // overlay drawn from the analysis: radius, trails, walking routes, labels
 		onpick: (lon: number, lat: number) => void;
+		dark?: boolean;
 	};
-	let { center, fit, weights, marks, onpick }: Props = $props();
+	let { center, fit, weights, marks, onpick, dark = false }: Props = $props();
 
 	let el: HTMLDivElement;
 	let map = $state<Map>();
@@ -27,7 +28,15 @@
 		hidden = hidden.includes(id) ? hidden.filter((h) => h !== id) : [...hidden, id];
 		try { localStorage.setItem('hidden', JSON.stringify(hidden)); } catch { /* storage blocked: not remembered */ }
 	}
-	const INK = '#191919';
+	// OpenFreeMap's dark style, recoloured like the light one: blue water, our ink and haloes flipped.
+	const THEMES = {
+		light: { style: 'positron', ink: '#191919', halo: '#fff', water: '#aad3df', band: '#cdcdcd' },
+		dark: { style: 'dark', ink: '#e8e8e8', halo: '#111', water: '#1d3b4f', band: '#3a3a3a' }
+	};
+	const look = (d: boolean) => THEMES[d ? 'dark' : 'light'];
+	const styleUrl = (d: boolean) => `https://tiles.openfreemap.org/styles/${look(d).style}`;
+	let styleDark = false; // the theme of the style on the map now
+	let styled = $state(0); // bumped each time a style finishes loading and our layers are back on it
 	const STATIONS: Where = [{ class: ['railway'], subclass: ['station', 'halt', 'subway'] }];
 	const zoomed = (lo: number, hi: number): ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 12, lo, 16, hi];
 	const tiles = (layer: string, where: Where) => ({
@@ -55,17 +64,18 @@
 		'text-anchor': 'top' as const,
 		'text-offset': [0, 1.1] as [number, number] // clear of the icon
 	});
-	const halo = { 'text-color': INK, 'text-halo-color': '#fff', 'text-halo-width': 1.5 };
+	const halo = (t: (typeof THEMES)['light']) => ({ 'text-color': t.ink, 'text-halo-color': t.halo, 'text-halo-width': 1.5 });
 
 	onMount(() => {
 		wide = matchMedia('(min-width: 961px)').matches;
 		try { hidden = JSON.parse(localStorage.getItem('hidden') ?? '[]'); } catch { /* start with everything shown */ }
+		styleDark = document.documentElement.dataset.theme === 'dark'; // set before first paint by app.html
 		let m: Map | undefined;
 		import('maplibre-gl').then((ml) => {
 			ml.setWorkerUrl(workerUrl);
 			m = new ml.Map({
 				container: el,
-				style: 'https://tiles.openfreemap.org/styles/positron',
+				style: styleUrl(styleDark),
 				center: [10, 30],
 				zoom: 1.3,
 				cooperativeGestures: matchMedia('(max-width: 960px)').matches // on phones the page scrolls past the map; two fingers move it
@@ -74,20 +84,25 @@
 			const tip = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
 			const pois = CATEGORIES.filter((c) => c.layer === 'poi').map((c) => c.id);
 
-			m.on('load', async () => {
+			// On every style load, the first and each theme switch: a new style comes without our icons, layers and overlay.
+			m.on('style.load', async () => {
 				const mm = m!;
+				const t = look(styleDark);
 				// Icons are drawn at 3× and shown at 20 px, so they stay sharp on high-density screens.
 				await Promise.all([...CATEGORIES.filter((c) => c.layer === 'poi'), COMMUTE].map(async (c) => {
 					const img = new Image();
 					img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(badge(c, 60))}`;
 					await img.decode();
-					mm.addImage(`ns-${c.id}`, img, { pixelRatio: 3 });
+					if (!mm.hasImage(`ns-${c.id}`)) mm.addImage(`ns-${c.id}`, img, { pixelRatio: 3 });
 				}));
 				mm.addSource('marks', { type: 'geojson', data: marks });
 				// Positron's water is grey; OpenStreetMap's light blue reads as water and stays paler than the bike paths.
-				mm.setPaintProperty('water', 'fill-color', '#aad3df');
-				mm.setPaintProperty('waterway', 'line-color', '#aad3df');
-				const below = mm.getStyle().layers.find((l) => l.type === 'symbol')?.id; // keep street names on top
+				mm.setPaintProperty('water', 'fill-color', t.water);
+				mm.setPaintProperty('waterway', 'line-color', t.water);
+				// Keep street names on top: the first labels after the last road or railway (the dark style puts water names under the roads).
+				const all = mm.getStyle().layers;
+				const lastRoad = all.findLastIndex((l) => l.type !== 'symbol' && 'source-layer' in l && l['source-layer'] === 'transportation');
+				const below = all.find((l, i) => i > lastRoad && l.type === 'symbol')?.id;
 				const roads = mm.getStyle().layers.find((l) => 'source-layer' in l && l['source-layer'] === 'transportation')?.id;
 				// Areas and lines go under the base labels; points, labels and the overlay go on top.
 				const rank = (c: (typeof CATEGORIES)[number]) => (c.layer === 'landcover' || c.id === 'quiet' ? 0 : c.id === 'running' ? 1 : c.id === 'food' ? 2 : 3);
@@ -96,7 +111,7 @@
 					if (c.id === 'running') mm.addLayer({ id: c.id, type: 'line', ...mark('trail'), ...line(c.color, 2) }, below);
 					else if (c.id === 'quiet') // a band under the roads and railways that cost it points; an opaque tint of its ink, so overlaps don't darken
 						mm.addLayer({ id: c.id, type: 'line', ...tiles(c.layer, c.where), layout: { 'line-cap': 'round' },
-							paint: { 'line-color': '#cdcdcd', 'line-width': zoomed(8, 28) } }, roads);
+							paint: { 'line-color': t.band, 'line-width': zoomed(8, 28) } }, roads);
 					else if (c.id === 'gyms') mm.addLayer({ id: c.id, type: 'symbol', ...mark('gym'), ...icons(c.id) }); // from Photon, not the tiles
 					else if (c.layer === 'landcover')
 						mm.addLayer({ id: c.id, type: 'fill', ...tiles(c.layer, c.where), paint: { 'fill-color': c.color, 'fill-opacity': 0.22 } }, below);
@@ -106,26 +121,27 @@
 				}
 				for (const [id, where] of [['rail', STATIONS], ['groceries', CATEGORIES.find((c) => c.id === 'groceries')!.where]] as const)
 					mm.addLayer({ id: `${id}-labels`, type: 'symbol', ...tiles('poi', where), minzoom: 14,
-						layout: { 'text-field': ['get', 'name'], 'text-optional': true, ...label('Noto Sans Regular', 11) }, paint: halo });
+						layout: { 'text-field': ['get', 'name'], 'text-optional': true, ...label('Noto Sans Regular', 11) }, paint: halo(t) });
 				mm.addLayer({ id: 'spot-radius', type: 'line', ...mark('radius'),
-					paint: { 'line-color': INK, 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } });
+					paint: { 'line-color': t.ink, 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } });
 				mm.addLayer({ id: 'walks', type: 'line', ...mark('route'), layout: { 'line-cap': 'round' },
-					paint: { 'line-color': INK, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
+					paint: { 'line-color': t.ink, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
 				// Routes to your places, named after the commute category so they show and hide with it.
 				mm.addLayer({ id: 'commute', type: 'line', ...mark('trip-ride'), layout: { 'line-cap': 'round', 'line-join': 'round' },
-					paint: { 'line-color': INK, 'line-width': 4 } });
+					paint: { 'line-color': t.ink, 'line-width': 4 } });
 				mm.addLayer({ id: 'commute-lines', type: 'line', ...mark('trip-walk'), layout: { 'line-cap': 'round' },
-					paint: { 'line-color': INK, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
+					paint: { 'line-color': t.ink, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
 				mm.addLayer({ id: 'commute-labels', type: 'symbol', ...mark('trip'),
 					layout: { 'icon-image': 'ns-commute', 'icon-size': 1.1, 'icon-allow-overlap': true, 'text-field': ['get', 'text'],
 						'text-allow-overlap': true, ...label('Noto Sans Bold', 12) },
-					paint: { ...halo, 'text-halo-width': 2 } });
+					paint: { ...halo(t), 'text-halo-width': 2 } });
 				mm.addLayer({ id: 'spot', type: 'circle', ...mark('center'),
-					paint: { 'circle-color': INK, 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
+					paint: { 'circle-color': t.ink, 'circle-radius': 7, 'circle-stroke-color': t.halo, 'circle-stroke-width': 3 } });
 				mm.addLayer({ id: 'walks-labels', type: 'symbol', ...mark('label'),
 					layout: { 'text-field': ['get', 'text'], 'text-allow-overlap': true, ...label('Noto Sans Bold', 12), 'text-anchor': 'bottom', 'text-offset': [0, -1.1] },
-					paint: { ...halo, 'text-halo-width': 2 } });
+					paint: { ...halo(t), 'text-halo-width': 2 } });
 				map = mm;
+				styled++;
 			});
 
 			m.on('mousemove', pois, (e) => {
@@ -142,7 +158,13 @@
 	/** Map layers each key entry shows and hides. */
 	const layersOf = (id: string) => (id === 'spot' ? ['spot', 'spot-radius'] : [id, `${id}-lines`, `${id}-labels`]);
 	$effect(() => {
-		if (!map) return;
+		if (!map || dark === styleDark) return;
+		styleDark = dark;
+		map.setStyle(styleUrl(dark), { diff: false }); // a full reload, so 'style.load' fires and puts our layers back
+	});
+
+	$effect(() => {
+		if (!map || !styled) return;
 		// A category at importance 0 is off the map whatever the key says; the supermarket walks go with groceries.
 		const scored: [string, boolean][] = [
 			...[...CATEGORIES, COMMUTE].map((c): [string, boolean] => [c.id, weights[c.id] > 0]),
@@ -163,12 +185,12 @@
 			label: c.id === 'quiet' ? 'Noisy roads and railways' : c.name,
 			swatch:
 				c.layer === 'poi' ? badge(c, 18) + (c.lines ? sw('line short', c.color) : '')
-				: c.id === 'quiet' ? sw('band', '#cdcdcd')
+				: c.id === 'quiet' ? sw('band', look(dark).band)
 				: sw(c.layer === 'landcover' ? 'area' : 'line', c.color)
 		})),
-		...(weights.groceries > 0 && has('route') ? [{ id: 'walks', label: 'Walks to the nearest supermarkets', swatch: sw('dots', INK) }] : []),
+		...(weights.groceries > 0 && has('route') ? [{ id: 'walks', label: 'Walks to the nearest supermarkets', swatch: sw('dots', look(dark).ink) }] : []),
 		...(weights.commute > 0 && has('trip') ? [{ id: 'commute', label: 'Your places, and the way there', swatch: badge(COMMUTE, 18) }] : []),
-		...(has('center') ? [{ id: 'spot', label: 'Your spot, and 1 km around it', swatch: sw('ring', INK) }] : [])
+		...(has('center') ? [{ id: 'spot', label: 'Your spot, and 1 km around it', swatch: sw('ring', look(dark).ink) }] : [])
 	]);
 
 	$effect(() => {
@@ -226,13 +248,13 @@
 		max-width: calc(100% - 20px);
 		padding: 6px 10px;
 		border-radius: 8px;
-		background: rgba(255, 255, 255, 0.94);
+		background: color-mix(in srgb, var(--panel) 94%, transparent);
 		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
 		max-height: calc(100% - 20px);
 		overflow-y: auto; /* on short maps the key scrolls rather than running off the bottom */
 		box-sizing: border-box;
 		font: 12px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif;
-		color: #191919;
+		color: var(--ink);
 	}
 	summary {
 		cursor: pointer;
@@ -240,7 +262,7 @@
 	}
 	summary span {
 		font-weight: normal;
-		color: #666;
+		color: var(--ink-2);
 	}
 	.key ul {
 		list-style: none;
@@ -271,7 +293,7 @@
 	}
 	.eye {
 		display: inline-flex;
-		color: #666;
+		color: var(--ink-2);
 	}
 	.eye :global(svg) {
 		width: 14px;
@@ -305,7 +327,7 @@
 	.sw :global(i.area) {
 		height: 12px;
 		border-radius: 3px;
-		background: color-mix(in srgb, var(--c) 30%, #fff);
+		background: color-mix(in srgb, var(--c) 30%, var(--panel));
 	}
 	.sw :global(i.dots) {
 		height: 0;
@@ -320,5 +342,21 @@
 		border: 1.5px dashed var(--c);
 		border-radius: 50%;
 		background: radial-gradient(var(--c) 0 2.5px, transparent 3px);
+	}
+	/* MapLibre's own controls, credits and tips are white; match them to the theme. */
+	:global([data-theme='dark'] .maplibregl-ctrl-group) {
+		filter: invert(0.9) hue-rotate(180deg);
+	}
+	:global([data-theme='dark'] .maplibregl-ctrl-attrib),
+	:global([data-theme='dark'] .maplibregl-popup-content) {
+		background: var(--panel);
+		color: var(--ink);
+	}
+	:global([data-theme='dark'] .maplibregl-ctrl-attrib a) {
+		color: var(--ink-2);
+	}
+	:global([data-theme='dark'] .maplibregl-popup-tip) {
+		border-top-color: var(--panel);
+		border-bottom-color: var(--panel);
 	}
 </style>

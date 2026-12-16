@@ -1,6 +1,6 @@
 <script lang="ts">
 	import type { Feature, FeatureCollection, Geometry } from 'geojson';
-	import { ChevronDown, ChevronUp, StickyNote } from 'lucide-static';
+	import { ChevronDown, ChevronUp, Moon, StickyNote, Sun } from 'lucide-static';
 	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import MapView from '#lib/MapView.svelte';
@@ -233,7 +233,15 @@
 	const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 	const store = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* not kept */ } };
 
+	let dark = $state(false); // app.html sets the theme before first paint; this follows it
+	function toggleTheme() {
+		dark = !dark;
+		document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+		store('theme', dark ? 'dark' : 'light');
+	}
+
 	onMount(() => {
+		dark = document.documentElement.dataset.theme === 'dark';
 		try {
 			const valid = (ps: Saved[] = []) => ps.filter((s) => s?.place && s.scores && s.times);
 			const kept = JSON.parse(stored('lists') ?? 'null');
@@ -359,7 +367,12 @@
 
 <main>
 	<section class="top">
-		<h1>Neighbourhood Score</h1>
+		<div class="title">
+			<h1>Neighbourhood Score</h1>
+			<button class="icon" onclick={toggleTheme} aria-label={dark ? 'Use light mode' : 'Use dark mode'} title={dark ? 'Light mode' : 'Dark mode'}>
+				{@html dark ? Sun : Moon}
+			</button>
+		</div>
 		<PlaceSearch id="q" label="Address" placeholder="Search an address…" button="Score" near={place} bind:value={query} onpick={go} />
 		<p class="hint">…or click anywhere on the map, or <button class="link" onclick={locate}>use where you are</button>.</p>
 
@@ -440,7 +453,7 @@
 	</section>
 
 	<div class="map">
-		<MapView {center} {fit} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
+		<MapView {center} {fit} {weights} {marks} {dark} onpick={(lon, lat) => go({ label: '', lon, lat })} />
 		{#if comparing && ranked.length}
 			<div class="compare" role="dialog" aria-labelledby="compare-title">
 				<div class="compare-head">
@@ -663,21 +676,17 @@
 		margin: 0;
 	}
 	main {
-		--ink: #191919;
-		--ink-2: #666666;
-		--line: rgba(11, 11, 11, 0.1);
 		display: grid;
 		grid-template-columns: 360px 1fr 320px;
 		grid-template-rows: auto 1fr;
 		grid-template-areas: 'top map side' 'weights map side';
 		height: 100dvh;
-		color-scheme: light;
 		color: var(--ink);
-		background: #f9f9f9;
+		background: var(--page);
 		font: 14px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
 	}
 	section {
-		background: #fff;
+		background: var(--panel);
 		padding: 16px 20px;
 		min-height: 0;
 	}
@@ -705,7 +714,7 @@
 		flex-direction: column;
 		padding: 14px 16px;
 		border-radius: 10px;
-		background: #fff;
+		background: var(--panel);
 		box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
 	}
 	.compare-head {
@@ -753,13 +762,13 @@
 		padding: 4px 6px;
 		border: 1px solid var(--line);
 		border-radius: 6px;
-		background: #fff;
+		background: var(--panel);
 		font: inherit;
 		font-size: 13px;
 		color: var(--ink);
 	}
 	.money {
-		--c: #191919;
+		--c: var(--ink);
 	}
 	.money input,
 	.money select {
@@ -769,7 +778,7 @@
 		padding: 3px 6px;
 		border: 1px solid var(--line);
 		border-radius: 6px;
-		background: #fff;
+		background: var(--panel);
 		font: inherit;
 		text-align: right;
 	}
@@ -807,7 +816,7 @@
 		border: 0;
 		border-radius: 4px;
 		background: none;
-		color: #b0b0b0;
+		color: var(--ink-3);
 		cursor: pointer;
 	}
 	.icon.on,
@@ -858,7 +867,7 @@
 		padding: 2px 4px;
 		border: 1px solid var(--line);
 		border-radius: 6px;
-		background: #fff;
+		background: var(--panel);
 		font: inherit;
 		color: var(--ink);
 	}
@@ -870,7 +879,7 @@
 		background: var(--ink);
 		font: inherit;
 		font-size: 13px;
-		color: #fff;
+		color: var(--on-ink);
 		cursor: pointer;
 	}
 	.side {
@@ -889,7 +898,17 @@
 	}
 	h1 {
 		font-size: 18px;
+		margin: 0;
+	}
+	.title {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
 		margin: 0 0 12px;
+	}
+	.title .icon :global(svg) {
+		width: 18px;
+		height: 18px;
 	}
 	h2 {
 		font-size: 15px;
@@ -938,7 +957,7 @@
 		padding: 2px 8px;
 		border: 1px solid var(--line);
 		border-radius: 999px;
-		background: #fff;
+		background: var(--panel);
 		font: inherit;
 		font-size: 12px;
 		color: var(--ink);
@@ -947,7 +966,7 @@
 	.presets [aria-pressed='true'] {
 		border-color: var(--ink);
 		background: var(--ink);
-		color: #fff;
+		color: var(--on-ink);
 	}
 	.shortlist ol {
 		margin: 8px 0 0;
@@ -997,11 +1016,11 @@
 		text-align: left;
 		font-weight: normal;
 		white-space: nowrap;
-		border-left: 3px solid var(--c);
+		border-left: 3px solid color-mix(in oklab, var(--c), #fff var(--lift));
 	}
 	td.best {
 		font-weight: 700;
-		background: color-mix(in srgb, var(--c) 14%, #fff);
+		background: color-mix(in srgb, var(--c) 14%, var(--panel));
 	}
 	.link {
 		border: 0;
@@ -1032,7 +1051,7 @@
 		stroke-width: 10;
 	}
 	.track {
-		stroke: #e7e7e7;
+		stroke: var(--track);
 	}
 	.fill {
 		stroke: var(--ink);
@@ -1065,7 +1084,7 @@
 		margin: 12px 0 0;
 		padding: 8px 10px;
 		border-left: 3px solid #dc3c3d;
-		background: #fdf0f0;
+		background: color-mix(in srgb, #dc3c3d 12%, var(--panel));
 		font-size: 13px;
 	}
 	.sub {
@@ -1107,7 +1126,7 @@
 	.ico {
 		display: inline-flex;
 		flex: none;
-		color: var(--c);
+		color: color-mix(in oklab, var(--c), #fff var(--lift));
 	}
 	.ico :global(svg) {
 		width: 18px;
@@ -1135,14 +1154,14 @@
 	.meter {
 		height: 6px;
 		border-radius: 4px;
-		background: color-mix(in srgb, var(--c) 18%, #fff);
+		background: color-mix(in srgb, var(--c) 18%, var(--panel));
 		overflow: hidden;
 	}
 	.meter i {
 		display: block;
 		height: 100%;
 		border-radius: 4px;
-		background: var(--c);
+		background: color-mix(in oklab, var(--c), #fff var(--lift));
 		transition: width 0.4s;
 	}
 	.imp {
@@ -1201,7 +1220,7 @@
 		padding: 0 6px;
 		border-radius: 999px;
 		color: var(--ink);
-		background: color-mix(in srgb, var(--c) 18%, #fff);
+		background: color-mix(in srgb, var(--c) 18%, var(--panel));
 	}
 	footer {
 		margin-top: 16px;
@@ -1215,7 +1234,7 @@
 	.trip {
 		padding: 8px 10px;
 		border-radius: 8px;
-		background: #f5f5f5;
+		background: var(--soft);
 	}
 	.settings {
 		display: grid;
@@ -1273,7 +1292,7 @@
 	}
 	.modes [aria-pressed='true'] {
 		border-color: var(--ink);
-		background: #fff;
+		background: var(--panel);
 	}
 	.trip .modes {
 		margin: 4px 0 0 -6px; /* line the first time up with the name */

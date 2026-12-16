@@ -85,9 +85,10 @@
 		min-width: 0;
 		font: inherit;
 		padding: 9px 12px;
-		border: 1px solid #c2c2c2;
+		border: 1px solid var(--field);
 		border-radius: 8px;
-		background: #fff;
+		background: var(--panel);
+		color: var(--ink);
 	}
 	button {
 		font: inherit;
@@ -96,14 +97,14 @@
 		border: 0;
 		border-radius: 8px;
 		background: var(--ink);
-		color: #fff;
+		color: var(--on-ink);
 		cursor: pointer;
 	}
 	.error {
 		margin: 8px 0 0;
 		padding: 8px 10px;
 		border-left: 3px solid #dc3c3d;
-		background: #fdf0f0;
+		background: color-mix(in srgb, #dc3c3d 12%, var(--panel));
 		font-size: 13px;
 	}
 	.sr-only {
