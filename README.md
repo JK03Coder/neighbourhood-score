@@ -53,10 +53,12 @@ npx cf auth login   # once
 npm run deploy      # builds, then deploys with Cloudflare's CLI
 ```
 
-To deploy from GitHub on every push, connect the repository in the Cloudflare dashboard (**Workers & Pages** > **Create** > **Import a repository**) and set:
+Every push to `main` deploys itself. The Cloudflare Worker is connected to this repository through Workers Builds, with:
 
 - **Build command:** `npm run build`
 - **Deploy command:** `npx cf deploy --prebuilt`
+
+Cloudflare doesn't receive this repository's pushes directly, so `.github/workflows/deploy.yml` starts each build through a Workers Builds deploy hook, kept in the `CLOUDFLARE_DEPLOY_HOOK` repository secret. Build logs are in the Cloudflare dashboard under **Workers & Pages** > **neighbourhood-score** > **Deployments**.
 
 `cf` 1.1 can't set up SvelteKit projects itself, so it deploys the build output the SvelteKit adapter writes. Plain `cf deploy` and `wrangler deploy` don't work for this project.
 

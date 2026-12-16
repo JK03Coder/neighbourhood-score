@@ -1,0 +1,14 @@
+# Cloudflare Workers Builds doesn't receive this repo's pushes, so ask it to build and deploy main through its deploy hook.
+name: Deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - run: curl -fsS -X POST "$HOOK"
+        env:
+          HOOK: ${{ secrets.CLOUDFLARE_DEPLOY_HOOK }}
