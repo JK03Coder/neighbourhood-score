@@ -1,5 +1,6 @@
 <script lang="ts">
 	import type { Feature, FeatureCollection, Geometry } from 'geojson';
+	import { ChevronDown, ChevronUp, StickyNote } from 'lucide-static';
 	import { onMount } from 'svelte';
 	import { replaceState } from '$app/navigation';
 	import MapView from '#lib/MapView.svelte';
@@ -18,9 +19,12 @@
 		scores: Record<string, number>;
 		times: Record<string, Times | null | undefined>; // by trip, keyed by ll(); undefined: looking
 		rent?: number | null; // as typed, per the list's `per`; no currency, it's the number on the listing
+		note?: string;
 		beds?: number | null; // 0 is a studio
 	};
-	type List = { name: string; places: Saved[]; per?: 'month' | 'week' };
+	const SORTS = { score: 'Score', value: 'Best value', rent: 'Cheapest rent', mine: 'My order' };
+	type Sort = keyof typeof SORTS;
+	type List = { name: string; places: Saved[]; per?: 'month' | 'week'; sort?: Sort }; // in 'mine' order, places are as you arranged them
 	const BEDS = ['Studio', '1 bed', '2 beds', '3 beds', '4 beds', '5+ beds'];
 	const rentOf = (s: Saved) => (s.rent && s.rent > 0 ? s.rent : undefined);
 	/** Score points per 100 of rent: higher is better value. */
@@ -60,8 +64,15 @@
 				const all = withCommute(s.scores, trips.map((t) => s.times[ll(t.place)]));
 				return { ...s, src: s, all, total: total(all, weights) }; // src: the saved place itself, for editing its rent
 			})
-			.sort((a, b) => b.total - a.total)
+			.sort((a, b) => {
+				const by = list.sort ?? 'score', score = b.total - a.total;
+				if (by === 'mine') return 0; // a stable sort keeps the list's own order
+				if (by === 'value') return (value(b.total, b.src) ?? -1) - (value(a.total, a.src) ?? -1) || score;
+				if (by === 'rent') return (rentOf(a.src) ?? Infinity) - (rentOf(b.src) ?? Infinity) || score; // no rent: last, by score
+				return score;
+			})
 	);
+	let noting = $state<string>(); // the place whose note is open for editing, by ll()
 	const cheapest = $derived(Math.min(...ranked.map((s) => rentOf(s.src) ?? Infinity)));
 	const bestValue = $derived(Math.max(...ranked.map((s) => value(s.total, s.src) ?? -1)));
 	const isSaved = $derived(!!place && list.places.some((s) => ll(s.place) === ll(place!)));
@@ -227,7 +238,7 @@
 			const valid = (ps: Saved[] = []) => ps.filter((s) => s?.place && s.scores && s.times);
 			const kept = JSON.parse(stored('lists') ?? 'null');
 			if (kept?.lists?.length) {
-				lists = kept.lists.map((l: List) => ({ name: String(l.name || 'List'), places: valid(l.places), per: l.per === 'week' ? 'week' : 'month' }));
+				lists = kept.lists.map((l: List) => ({ name: String(l.name || 'List'), places: valid(l.places), per: l.per === 'week' ? 'week' : 'month', sort: l.sort && l.sort in SORTS ? l.sort : 'score' }));
 				active = Math.min(Math.max(0, kept.active | 0), lists.length - 1);
 			} else lists[0].places = valid(JSON.parse(stored('saved') ?? '[]')); // the single shortlist of earlier versions
 		} catch { /* unreadable: start a new shortlist */ }
@@ -281,6 +292,17 @@
 			active = lists.length - 1;
 		}
 	}
+	/** Switching to your own order starts from the order on screen. */
+	function sortBy(by: Sort) {
+		const shown = ranked.map((r) => r.src);
+		list.sort = by;
+		if (by === 'mine') list.places = shown;
+	}
+	function move(s: Saved, by: -1 | 1) {
+		const ps = list.places, i = ps.indexOf(s), j = i + by;
+		if (i >= 0 && j >= 0 && j < ps.length) [ps[i], ps[j]] = [ps[j], ps[i]];
+	}
+
 	function deleteList() {
 		if (list.places.length && !confirm(`Delete "${list.name}" and the ${list.places.length} places on it?`)) return;
 		lists.splice(active, 1);
@@ -461,13 +483,19 @@
 									</td>
 								{/each}
 							</tr>
-							<tr class="money">
+							<tr class="money value" class:sep={!ranked.some((s) => s.src.note)}>
 								<th scope="row" title="Total score for each 100 of rent">Score per 100 of rent</th>
 								{#each ranked as s (ll(s.place))}
 									{@const v = value(s.total, s.src)}
 									<td class:best={ranked.length > 1 && v !== undefined && v === bestValue}>{v ?? '–'}</td>
 								{/each}
 							</tr>
+							{#if ranked.some((s) => s.src.note)}
+								<tr class="money sep">
+									<th scope="row">Notes</th>
+									{#each ranked as s (ll(s.place))}<td class="note">{s.src.note ?? ''}</td>{/each}
+								</tr>
+							{/if}
 							{#each ROWS as c (c.id)}
 								{@const best = Math.max(...ranked.map((s) => s.all[c.id] ?? -1))}
 								<tr class:off={weights[c.id] === 0} style:--c={c.color}>
@@ -552,14 +580,38 @@
 				<button class="link" onclick={deleteList}>Delete</button>
 			</div>
 			{#if list.places.length}
+				{#if list.places.length > 1}
+					<label class="sortby">
+						Sort by
+						<select value={list.sort ?? 'score'} onchange={(e) => sortBy(e.currentTarget.value as Sort)}>
+							{#each Object.entries(SORTS) as [id, name]}<option value={id}>{name}</option>{/each}
+						</select>
+					</label>
+				{/if}
 				<ol>
-					{#each ranked as s (ll(s.place))}
-						<li class:here={place && ll(s.place) === ll(place)}>
-							<b>{s.total}</b>
-							<button class="link" title={s.place.label} onclick={() => go({ ...s.place })}>{s.place.label}</button>
-							{#if rentOf(s)}<span class="rent">{rentOf(s)!.toLocaleString()}/{list.per === 'week' ? 'wk' : 'mo'}</span>{/if}
-							<button class="x" aria-label="Remove {s.place.label} from {list.name}"
-								onclick={() => (list.places = list.places.filter((x) => ll(x.place) !== ll(s.place)))}>×</button>
+					{#each ranked as s, i (ll(s.place))}
+						{@const k = ll(s.place)}
+						{@const name = s.place.label.split(',')[0]}
+						<li class:here={place && k === ll(place)}>
+							<div class="row">
+								<b>{s.total}</b>
+								<button class="link" title={s.place.label} onclick={() => go({ ...s.place })}>{s.place.label}</button>
+								{#if rentOf(s)}<span class="rent">{rentOf(s)!.toLocaleString()}/{list.per === 'week' ? 'wk' : 'mo'}</span>{/if}
+								<button class="icon" class:on={!!s.src.note} aria-expanded={noting === k} onclick={() => (noting = noting === k ? undefined : k)}
+									aria-label="{s.src.note ? 'Edit the' : 'Add a'} note on {name}" title={s.src.note ? 'Edit note' : 'Add a note'}>{@html StickyNote}</button>
+								{#if list.sort === 'mine'}
+									<button class="icon" disabled={i === 0} onclick={() => move(s.src, -1)} aria-label="Move {name} up">{@html ChevronUp}</button>
+									<button class="icon" disabled={i === ranked.length - 1} onclick={() => move(s.src, 1)} aria-label="Move {name} down">{@html ChevronDown}</button>
+								{/if}
+								<button class="x" aria-label="Remove {s.place.label} from {list.name}"
+									onclick={() => (list.places = list.places.filter((x) => ll(x.place) !== k))}>×</button>
+							</div>
+							{#if noting === k}
+								<textarea bind:value={s.src.note} rows="3" maxlength="500" aria-label="Note on {name}"
+									placeholder="What you liked, what to check on a visit…"></textarea>
+							{:else if s.src.note}
+								<p class="note">{s.src.note}</p>
+							{/if}
 						</li>
 					{/each}
 				</ol>
@@ -726,19 +778,89 @@
 		margin-left: 4px;
 		text-align: left;
 	}
-	.money:nth-child(3) td {
+	.money.value td {
 		font-weight: 600;
 	}
-	.money:nth-child(3) th,
-	.money:nth-child(3) td {
+	td.note {
+		max-width: 160px;
+		text-align: left;
+		vertical-align: top;
+		white-space: pre-line;
+		font-size: 12px;
+		color: var(--ink-2);
+	}
+	.money.sep th,
+	.money.sep td {
 		border-bottom: 2px solid var(--line); /* money above, scores below */
 	}
 	.shortlist .rent {
-		margin-left: 6px;
+		flex: none;
+		margin: 0 4px;
 		font-size: 12px;
 		color: var(--ink-2);
-		vertical-align: middle;
 		font-variant-numeric: tabular-nums;
+	}
+	.icon {
+		display: inline-flex;
+		flex: none;
+		padding: 2px;
+		border: 0;
+		border-radius: 4px;
+		background: none;
+		color: #b0b0b0;
+		cursor: pointer;
+	}
+	.icon.on,
+	.icon:hover:not(:disabled),
+	.icon[aria-expanded='true'] {
+		color: var(--ink);
+	}
+	.icon:disabled {
+		opacity: 0.3;
+		cursor: default;
+	}
+	.icon :global(svg) {
+		width: 15px;
+		height: 15px;
+	}
+	.shortlist .note {
+		margin: 2px 0 4px 2.2em;
+		font-size: 12px;
+		color: var(--ink-2);
+		white-space: pre-line;
+		display: -webkit-box;
+		-webkit-line-clamp: 3;
+		line-clamp: 3;
+		-webkit-box-orient: vertical;
+		overflow: hidden;
+	}
+	.shortlist textarea {
+		display: block;
+		box-sizing: border-box;
+		width: calc(100% - 2.2em);
+		margin: 4px 0 6px 2.2em;
+		padding: 6px 8px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		font: inherit;
+		font-size: 12px;
+		resize: vertical;
+	}
+	.sortby {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 8px;
+		font-size: 12px;
+		color: var(--ink-2);
+	}
+	.sortby select {
+		padding: 2px 4px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: #fff;
+		font: inherit;
+		color: var(--ink);
 	}
 	.compare-open {
 		margin-top: 10px;
@@ -835,16 +957,19 @@
 	.shortlist li {
 		padding: 3px 0;
 	}
-	.shortlist li > * {
-		vertical-align: middle;
+	.row {
+		display: flex;
+		align-items: center;
+		gap: 2px;
 	}
 	.shortlist li b {
-		display: inline-block;
+		flex: none;
 		width: 2.2em;
 		font-variant-numeric: tabular-nums;
 	}
-	.shortlist .link {
-		max-width: calc(100% - 4.5em);
+	.row .link {
+		flex: 1;
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
