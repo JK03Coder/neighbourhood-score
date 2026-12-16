@@ -121,6 +121,18 @@
 		}
 	}
 
+	// The commute row's details: the quickest way to each place.
+	const commuteFacts = $derived(
+		trips.length
+			? trips.map((t) => {
+					const m = t.times ? fastest(t.times, use) : undefined, name = t.place.label.split(',')[0];
+					return m ? `${name} · ${fmtMin(t.times![m])} ${MODES.find((x) => x.id === m)!.after}` : `${name} · ${t.times === null ? 'no travel times' : 'working out…'}`;
+				})
+			: ['Add the places you go often, under "Places you go often", to score your commute.']
+	);
+
+	const factsFor = (id: string) => (id === 'commute' ? commuteFacts : (result?.facts[id] ?? ['Search an address to see what is nearby.']));
+
 	/** The mode whose route a trip shows: the one picked, else the quickest way you'd travel. */
 	const shown = (t: Trip) => (t.show && t.routes?.[t.show] ? t.show : t.times ? fastest(t.times, use) : undefined);
 	function showRoute(t: Trip, m = shown(t)) {
@@ -311,104 +323,118 @@
 	</section>
 
 	<section class="weights" aria-labelledby="weights-title">
-		<h2 id="weights-title">What matters to you</h2>
-		<p class="sub">Set how much each one counts. At 0 it's left out of the score and hidden from the map.</p>
-		<div class="presets" role="group" aria-label="Start from">
-			{#each Object.keys(PRESETS) as name}
-				<button aria-pressed={isPreset(name)} onclick={() => ROWS.forEach((c) => (weights[c.id] = PRESETS[name][c.id] ?? c.weight))}>{name}</button>
-			{/each}
+		<div class="head">
+			<h2 id="weights-title">Breakdown</h2>
+			<div class="presets" role="group" aria-label="Start from">
+				{#each Object.keys(PRESETS) as name}
+					<button aria-pressed={isPreset(name)} onclick={() => ROWS.forEach((c) => (weights[c.id] = PRESETS[name][c.id] ?? c.weight))}>{name}</button>
+				{/each}
+			</div>
 		</div>
-		<ul>
+		<p class="sub">Tap a category for details and to set how much it counts.</p>
+		<ul class="cats">
 			{#each ROWS as c (c.id)}
 				{@const s = scores?.[c.id]}
 				<li class:off={weights[c.id] === 0} style:--c={c.color}>
-					<span class="name"><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</span>
-					<span class="val">{s === undefined ? '–' : Math.round(s)}</span>
-					<div class="meter" aria-hidden="true"><i style:width="{s ?? 0}%"></i></div>
-					<label for="w-{c.id}">Importance</label>
-					<input id="w-{c.id}" type="range" min="0" max="10" bind:value={weights[c.id]} aria-label="Importance of {c.name}" />
-					<span class="w">{weights[c.id]}</span>
-					{#if c.id === 'commute'}
-						<div class="trips">
-							<PlaceSearch id="trip" label="Add a place you go often" placeholder="Add work, school, family…" button="Add" near={place} bind:value={tripQuery} onpick={addTrip} />
-							{#each trips as t, i}
-								<div class="trip">
-									<p class="to">
-										<span title={t.place.label}>{t.place.label}</span>
-										<button class="x" onclick={() => trips.splice(i, 1)} aria-label="Remove {t.place.label}">×</button>
-									</p>
-									{#if t.times}
-										{@const best = fastest(t.times, use)}
-										<p class="modes">
-											{#each MODES as m}
-												<button class:best={m.id === best} class:unused={!use[m.id]} aria-pressed={m.id === shown(t)}
-													disabled={!t.routes?.[m.id]} title="Show this route on the map" onclick={() => showRoute(t, m.id)}>{m.name} {fmtMin(t.times[m.id])}</button>
-											{/each}
-										</p>
-										{#if weights.bikeshare > 0 && docks[ll(t.place)] !== undefined}
-											{@const dock = docks[ll(t.place)]}
-											<p class="dock">
-												{dock ? `Bike share dock ${fmtDist(dock.d)} away${dock.name ? ` (${dock.name})` : ''}` : `No bike share dock within ${fmtDist(DOCK_REACH)}`}
-											</p>
-										{/if}
-									{:else}
-										<p class="modes">
-											{t.times === null
-												? "Couldn't get travel times. Try scoring the address again."
-												: place
-													? 'Working out travel times…'
-													: 'Score an address to see travel times.'}
-										</p>
-									{/if}
-								</div>
-							{/each}
-							<label for="limit">Happy with up to <b>{limit} min</b> each way</label>
-							<input id="limit" type="range" min="5" max="120" step="5" bind:value={limit} />
-							<p class="hint">Full marks up to this, falling to zero at {fmtMin(limit * 2)}.</p>
-							<fieldset>
-								<legend>Ways you'd travel</legend>
-								{#each MODES as m}<label><input type="checkbox" bind:checked={use[m.id]} /> {m.name}</label>{/each}
-							</fieldset>
+					<details>
+						<summary>
+							<span class="ico" aria-hidden="true">{@html c.icon}</span>
+							<span class="name">{c.name}</span>
+							<span class="meter" aria-hidden="true"><i style:width="{s ?? 0}%"></i></span>
+							<span class="val">{s === undefined ? '–' : Math.round(s)}</span>
+						</summary>
+						<div class="body">
+							<ul class="facts">
+								{#each factsFor(c.id) as fact}<li>{fact}</li>{/each}
+							</ul>
+							{#if result && c.id === 'groceries'}
+								{#each walks as w (w.shop)}
+									<p class="walk"><b>{w.why}:</b> {w.shop.name || 'Unnamed'}, {w.min} min walk ({fmtDist(w.m)})</p>
+								{/each}
+								<ol class="shops">
+									{#each result.shops.filter((s) => s.d <= RADIUS * 1.25).slice(0, 6) as s (s)}
+										<li>
+											<span>{s.name || 'Supermarket'}</span>
+											{#if s.budget}<em class="badge">budget</em>{/if}
+											<span class="d">{fmtDist(s.d)} · ~{walkMin(s.d)} min</span>
+										</li>
+									{/each}
+								</ol>
+							{/if}
+							{#if result && c.id === 'hills'}
+								<p class="credit">
+									Heights by <a href="https://open-meteo.com/">Open-Meteo.com</a> from the Copernicus programme's GLO-90 model
+									(<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)
+								</p>
+							{/if}
+							<label class="imp" for="w-{c.id}">How much it counts <b>{weights[c.id]}</b></label>
+							<input id="w-{c.id}" type="range" min="0" max="10" bind:value={weights[c.id]} />
+							<p class="hint">At 0 it's left out of the score and hidden from the map.</p>
 						</div>
-					{/if}
+					</details>
 				</li>
 			{/each}
 		</ul>
-		<details>
-			<summary>How the score works</summary>
-			<p>
-				Each category gets 0–100 from what's within {fmtDist(RADIUS)} (about a 15-minute walk). Closer and more is better, with full
-				marks for things a few minutes away. The big number is the average of the categories, weighted by your sliders.
-			</p>
-			<p>
-				Everything comes from OpenStreetMap, so it's only as complete as the local map. "Protected" bike paths are ones mapped as
-				separate cycleways. Running paths are footpaths through parks and woods. Budget supermarkets are spotted by chain name (Aldi,
-				Lidl and similar), since there's no open price data. Bike share docks are mapped docking stations, such as Santander
-				Cycles in London; each place you go often also shows its nearest dock, within {fmtDist(DOCK_REACH)}.
-			</p>
-			<p>
-				Quiet streets looks at the nearest motorway, major or main road, busy street and railway line, and how far each one's noise
-				carries (about 300 m for a motorway, 50 m for a busy street). Tunnels don't count, and it can't see walls, traffic levels or
-				nightlife. Few hills is the average slope across the area, from a 90 m terrain model, so a single steep street can be missed.
-				Sports grounds counts mapped pitches, courts, golf courses and stadiums, including private ones in gardens. Airports &
-				intercity trains is the straight-line distance to the nearest international airport and to the nearest station with
-				high-speed, night or other long-distance trains.
-			</p>
-			<p>
-				Each place you go often is timed by the quickest way you'd travel: walking, cycling or driving on OpenStreetMap roads and
-				paths (driving assumes no traffic), or public transport leaving at 8 am on the next weekday. A trip gets full marks up to your
-				limit and zero at double it, and the category averages your trips.
-			</p>
-		</details>
 	</section>
 
 	<div class="map">
 		<MapView {center} {fit} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
 	</div>
 
-	<section class="stats" aria-labelledby="stats-title">
+	<section class="side">
+		<div class="block" role="region" aria-labelledby="trips-title" style:--c={COMMUTE.color}>
+			<h2 id="trips-title"><span class="ico" aria-hidden="true">{@html COMMUTE.icon}</span>Places you go often</h2>
+			<p class="sub">Work, school, family… They're timed from the scored address for the commute score.</p>
+			<div class="trips">
+				<PlaceSearch id="trip" label="Add a place you go often" placeholder="Add a place…" button="Add" near={place} bind:value={tripQuery} onpick={addTrip} />
+				{#each trips as t, i}
+					<div class="trip">
+						<p class="to">
+							<span title={t.place.label}>{t.place.label}</span>
+							<button class="x" onclick={() => trips.splice(i, 1)} aria-label="Remove {t.place.label}">×</button>
+						</p>
+						{#if t.times}
+							{@const best = fastest(t.times, use)}
+							<p class="modes">
+								{#each MODES as m}
+									<button class:best={m.id === best} class:unused={!use[m.id]} aria-pressed={m.id === shown(t)}
+										disabled={!t.routes?.[m.id]} title="Show this route on the map" onclick={() => showRoute(t, m.id)}>{m.name} {fmtMin(t.times[m.id])}</button>
+								{/each}
+							</p>
+							{#if weights.bikeshare > 0 && docks[ll(t.place)] !== undefined}
+								{@const dock = docks[ll(t.place)]}
+								<p class="dock">
+									{dock ? `Bike share dock ${fmtDist(dock.d)} away${dock.name ? ` (${dock.name})` : ''}` : `No bike share dock within ${fmtDist(DOCK_REACH)}`}
+								</p>
+							{/if}
+						{:else}
+							<p class="modes">
+								{t.times === null
+									? "Couldn't get travel times. Try scoring the address again."
+									: place
+										? 'Working out travel times…'
+										: 'Score an address to see travel times.'}
+							</p>
+						{/if}
+					</div>
+				{/each}
+				{#if trips.length}
+					<details class="settings">
+						<summary>Up to {limit} min each way · {MODES.filter((m) => use[m.id]).map((m) => m.name.toLowerCase()).join(', ') || 'no ways to travel'}</summary>
+						<label for="limit">Happy with up to <b>{limit} min</b> each way</label>
+						<input id="limit" type="range" min="5" max="120" step="5" bind:value={limit} />
+						<p class="hint">Full marks up to this, falling to zero at {fmtMin(limit * 2)}.</p>
+						<fieldset>
+							<legend>Ways you'd travel</legend>
+							{#each MODES as m}<label><input type="checkbox" bind:checked={use[m.id]} /> {m.name}</label>{/each}
+						</fieldset>
+					</details>
+				{/if}
+			</div>
+		</div>
+
 		{#if saved.length}
-			<div class="shortlist" role="region" aria-labelledby="shortlist-title">
+			<div class="block shortlist" role="region" aria-labelledby="shortlist-title">
 				<h2 id="shortlist-title">Your shortlist</h2>
 				<ol>
 					{#each ranked as s (ll(s.place))}
@@ -446,39 +472,33 @@
 				{/if}
 			</div>
 		{/if}
-		<h2 id="stats-title">Within {fmtDist(RADIUS)}</h2>
-		{#if result}
-			{#each CATEGORIES as c (c.id)}
-				<div class="stat" class:off={weights[c.id] === 0} style:--c={c.color}>
-					<h3><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</h3>
-					<ul>
-						{#each result.facts[c.id] as fact}<li>{fact}</li>{/each}
-					</ul>
-					{#if c.id === 'hills'}
-						<p class="credit">
-							Heights by <a href="https://open-meteo.com/">Open-Meteo.com</a> from the Copernicus programme's GLO-90 model
-							(<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>)
-						</p>
-					{/if}
-					{#if c.id === 'groceries'}
-						{#each walks as w (w.shop)}
-							<p class="walk"><b>{w.why}:</b> {w.shop.name || 'Unnamed'}, {w.min} min walk ({fmtDist(w.m)})</p>
-						{/each}
-						<ol class="shops">
-							{#each result.shops.filter((s) => s.d <= RADIUS * 1.25).slice(0, 6) as s (s)}
-								<li>
-									<span>{s.name || 'Supermarket'}</span>
-									{#if s.budget}<em class="badge">budget</em>{/if}
-									<span class="d">{fmtDist(s.d)} · ~{walkMin(s.d)} min</span>
-								</li>
-							{/each}
-						</ol>
-					{/if}
-				</div>
-			{/each}
-		{:else}
-			<p class="empty">{busy ? 'Reading the map…' : 'Search an address to see what is within a 15-minute walk.'}</p>
-		{/if}
+
+		<details class="block">
+			<summary>How the score works</summary>
+			<p>
+				Each category gets 0–100 from what's within {fmtDist(RADIUS)} (about a 15-minute walk). Closer and more is better, with full
+				marks for things a few minutes away. The big number is the average of the categories, weighted by your sliders.
+			</p>
+			<p>
+				Everything comes from OpenStreetMap, so it's only as complete as the local map. "Protected" bike paths are ones mapped as
+				separate cycleways. Running paths are footpaths through parks and woods. Budget supermarkets are spotted by chain name (Aldi,
+				Lidl and similar), since there's no open price data. Bike share docks are mapped docking stations, such as Santander
+				Cycles in London; each place you go often also shows its nearest dock, within {fmtDist(DOCK_REACH)}.
+			</p>
+			<p>
+				Quiet streets looks at the nearest motorway, major or main road, busy street and railway line, and how far each one's noise
+				carries (about 300 m for a motorway, 50 m for a busy street). Tunnels don't count, and it can't see walls, traffic levels or
+				nightlife. Few hills is the average slope across the area, from a 90 m terrain model, so a single steep street can be missed.
+				Sports grounds counts mapped pitches, courts, golf courses and stadiums, including private ones in gardens. Airports &
+				intercity trains is the straight-line distance to the nearest international airport and to the nearest station with
+				high-speed, night or other long-distance trains.
+			</p>
+			<p>
+				Each place you go often is timed by the quickest way you'd travel: walking, cycling or driving on OpenStreetMap roads and
+				paths (driving assumes no traffic), or public transport leaving at 8 am on the next weekday. A trip gets full marks up to your
+				limit and zero at double it, and the category averages your trips.
+			</p>
+		</details>
 		<footer>
 			Data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors
 			(<a href="https://www.openstreetmap.org/fixthemap">fix the map</a>). Map tiles by <a href="https://openfreemap.org">OpenFreeMap</a>,
@@ -499,9 +519,9 @@
 		--ink-2: #666666;
 		--line: rgba(11, 11, 11, 0.1);
 		display: grid;
-		grid-template-columns: 340px 1fr 320px;
+		grid-template-columns: 360px 1fr 320px;
 		grid-template-rows: auto 1fr;
-		grid-template-areas: 'top map stats' 'weights map stats';
+		grid-template-areas: 'top map side' 'weights map side';
 		height: 100dvh;
 		color-scheme: light;
 		color: var(--ink);
@@ -527,10 +547,19 @@
 		grid-area: map;
 		min-height: 0;
 	}
-	.stats {
-		grid-area: stats;
+	.side {
+		grid-area: side;
 		overflow-y: auto;
 		border-left: 1px solid var(--line);
+	}
+	.block {
+		padding-bottom: 16px;
+		margin-bottom: 16px;
+		border-bottom: 1px solid var(--line);
+	}
+	h2 .ico {
+		margin-right: 8px;
+		vertical-align: -3px;
 	}
 	h1 {
 		font-size: 18px;
@@ -564,14 +593,23 @@
 	.actions button {
 		white-space: nowrap;
 	}
+	.head {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 6px;
+	}
+	.head h2 {
+		margin: 0;
+	}
 	.presets {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 6px;
-		margin: 0 0 16px;
+		gap: 4px;
 	}
 	.presets button {
-		padding: 3px 10px;
+		padding: 2px 8px;
 		border: 1px solid var(--line);
 		border-radius: 999px;
 		background: #fff;
@@ -584,9 +622,6 @@
 		border-color: var(--ink);
 		background: var(--ink);
 		color: #fff;
-	}
-	.shortlist {
-		margin-bottom: 16px;
 	}
 	.shortlist ol {
 		margin: 8px 0 0;
@@ -651,13 +686,13 @@
 		display: flex;
 		align-items: center;
 		gap: 16px;
-		margin-top: 16px;
+		margin-top: 12px;
 	}
 	.ring {
 		position: relative;
 		flex: none;
-		width: 120px;
-		height: 120px;
+		width: 96px;
+		height: 96px;
 	}
 	.ring svg {
 		transform: rotate(-90deg);
@@ -683,7 +718,7 @@
 		text-align: center;
 	}
 	.ring strong {
-		font-size: 48px;
+		font-size: 38px;
 		font-weight: 600;
 		line-height: 1;
 	}
@@ -704,30 +739,40 @@
 		font-size: 13px;
 	}
 	.sub {
-		margin: 0 0 14px;
+		margin: 6px 0 10px;
 	}
-	.weights ul {
+	.cats {
 		list-style: none;
 		margin: 0;
 		padding: 0;
-		display: grid;
-		gap: 16px;
 	}
-	.weights li {
+	.cats > li {
+		border-top: 1px solid var(--line);
+	}
+	.cats summary {
 		display: grid;
-		grid-template-columns: auto 1fr auto;
+		grid-template-columns: 18px 1fr 64px 28px;
 		align-items: center;
-		gap: 4px 8px;
+		gap: 10px;
+		padding: 5px 0;
+		list-style: none;
+	}
+	.cats summary::-webkit-details-marker {
+		display: none;
+	}
+	.cats summary:hover .name {
+		text-decoration: underline;
+	}
+	.cats details[open] summary .name {
+		font-weight: 600;
+	}
+	.body {
+		display: grid;
+		gap: 6px;
+		padding: 0 0 12px 28px;
 	}
 	.off {
 		opacity: 0.45;
-	}
-	.name {
-		grid-column: 1 / 3;
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		font-weight: 600;
 	}
 	.ico {
 		display: inline-flex;
@@ -746,17 +791,19 @@
 		width: 14px;
 		height: 14px;
 	}
-	.val,
-	.w {
-		text-align: right;
-		font-variant-numeric: tabular-nums;
+	.name {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 	.val {
+		text-align: right;
+		font-variant-numeric: tabular-nums;
 		font-weight: 600;
 	}
 	.meter {
-		grid-column: 1 / -1;
-		height: 8px;
+		height: 6px;
 		border-radius: 4px;
 		background: color-mix(in srgb, var(--c) 18%, #fff);
 		overflow: hidden;
@@ -768,35 +815,27 @@
 		background: var(--c);
 		transition: width 0.4s;
 	}
-	.weights label,
-	.w {
+	.imp {
 		font-size: 12px;
 		color: var(--ink-2);
+	}
+	.imp b {
+		float: right;
+		color: var(--ink);
+	}
+	.body .hint {
+		margin: 0;
 	}
 	input[type='range'] {
 		width: 100%;
 		margin: 0;
 		accent-color: var(--ink);
 	}
-	details {
-		margin-top: 20px;
-	}
 	summary {
 		cursor: pointer;
 		color: var(--ink);
 	}
-	.stat {
-		padding: 12px 0;
-		border-top: 1px solid var(--line);
-	}
-	.stat h3 {
-		display: flex;
-		align-items: center;
-		gap: 8px;
-		margin: 0 0 4px;
-		font-size: 14px;
-	}
-	.stat ul,
+	.facts,
 	.shops {
 		list-style: none;
 		margin: 0;
@@ -810,7 +849,7 @@
 		color: var(--ink-2);
 	}
 	.walk {
-		margin: 6px 0;
+		margin: 0;
 		font-size: 13px;
 	}
 	.shops li {
@@ -834,22 +873,26 @@
 		color: var(--ink);
 		background: color-mix(in srgb, var(--c) 18%, #fff);
 	}
-	.empty {
-		color: var(--ink-2);
-	}
 	footer {
 		margin-top: 16px;
 	}
 	.trips {
-		grid-column: 1 / -1;
 		min-width: 0; /* long place names truncate instead of widening the column */
 		display: grid;
 		grid-template-columns: minmax(0, 1fr);
 		gap: 8px;
-		margin-top: 8px;
-		padding: 12px;
+	}
+	.trip {
+		padding: 8px 10px;
 		border-radius: 8px;
 		background: #f5f5f5;
+	}
+	.settings {
+		display: grid;
+		gap: 6px;
+	}
+	.settings[open] {
+		padding-bottom: 4px;
 	}
 	.trips .hint,
 	.trip p {
@@ -902,6 +945,9 @@
 		border-color: var(--ink);
 		background: #fff;
 	}
+	.trip .modes {
+		margin: 4px 0 0 -6px; /* line the first time up with the name */
+	}
 	.best {
 		color: var(--ink);
 		font-weight: 600;
@@ -935,7 +981,7 @@
 			height: auto;
 			grid-template-columns: 1fr;
 			grid-template-rows: auto 60vh auto auto;
-			grid-template-areas: 'top' 'map' 'weights' 'stats';
+			grid-template-areas: 'top' 'map' 'weights' 'side';
 		}
 		section {
 			border: 0 !important;
