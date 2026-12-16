@@ -13,12 +13,13 @@ export type Feat = { layer: string; p: Props; type: number; geom: P[][]; ll?: [n
 const Z = 14; // OpenMapTiles' most detailed zoom: every POI and path is in it
 let template: Promise<string> | undefined;
 
-/** Fetches and decodes the OpenFreeMap vector tiles covering `radius` metres around a point. */
+/** Fetches and decodes the OpenFreeMap vector tiles covering `radius` metres around a point, at zoom `z`. */
 export async function loadFeatures(
 	lat: number,
 	lon: number,
 	radius: number,
-	keep: (layer: string, p: Props) => boolean
+	keep: (layer: string, p: Props) => boolean,
+	z = Z
 ): Promise<Feat[]> {
 	template ??= fetch('https://tiles.openfreemap.org/planet')
 		.then((r) => (r.ok ? r.json() : Promise.reject(new Error(`Tile index failed (${r.status})`))))
@@ -28,7 +29,7 @@ export async function loadFeatures(
 		throw e;
 	});
 
-	const n = 2 ** Z;
+	const n = 2 ** z;
 	const kx = 111320 * Math.cos((lat * Math.PI) / 180); // metres per degree of longitude here
 	const ky = 111320;
 	const tileX = (lo: number) => Math.floor(((lo + 180) / 360) * n);
@@ -36,7 +37,7 @@ export async function loadFeatures(
 		Math.floor(((1 - Math.asinh(Math.tan((la * Math.PI) / 180)) / Math.PI) / 2) * n);
 
 	async function tile(x: number, y: number): Promise<Feat[]> {
-		const res = await fetch(url.replace('{z}', `${Z}`).replace('{x}', `${x}`).replace('{y}', `${y}`));
+		const res = await fetch(url.replace('{z}', `${z}`).replace('{x}', `${x}`).replace('{y}', `${y}`));
 		if (!res.ok) throw new Error(`Map tile failed (${res.status})`);
 		const vt = new VectorTile(new PbfReader(new Uint8Array(await res.arrayBuffer())));
 		const out: Feat[] = [];

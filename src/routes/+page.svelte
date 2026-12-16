@@ -5,7 +5,7 @@
 	import MapView from '#lib/MapView.svelte';
 	import PlaceSearch, { nameAt, type Place } from '#lib/PlaceSearch.svelte';
 	import { loadFeatures, loadHeights, loadPlaces } from '#lib/tiles.ts';
-	import { osrm, travelTimes, type Routes } from '#lib/travel.ts';
+	import { loadAway, osrm, travelTimes, type Routes } from '#lib/travel.ts';
 	import {
 		analyse, CATEGORIES, COMMUTE, commuteScore, DOCK_TAGS, fastest, fmtDist, fmtMin, GRID, GYM_TAGS, keep, MODES, PRESETS, RADIUS, total, walkMin,
 		type Mode, type Result, type Shop, type Times
@@ -98,12 +98,13 @@
 		timeTrips(trips);
 		if (!p.label) nameAt(p.lat, p.lon).then((name) => { if (id === run) place!.label = query = name; });
 		try {
-			const [feats, gyms, heights] = await Promise.all([
+			const [feats, gyms, heights, away] = await Promise.all([
 				loadFeatures(p.lat, p.lon, RADIUS * 1.25, keep),
 				loadPlaces(p.lat, p.lon, RADIUS * 1.25, GYM_TAGS),
-				loadHeights(p.lat, p.lon, GRID).catch(() => undefined) // without heights the rest still scores
+				loadHeights(p.lat, p.lon, GRID).catch(() => undefined), // without heights the rest still scores
+				loadAway(p).catch(() => undefined)
 			]);
-			const r = analyse([...feats, ...gyms], heights);
+			const r = analyse([...feats, ...gyms], heights, away);
 			if (id !== run) return;
 			result = r;
 			busy = false;
@@ -389,6 +390,9 @@
 				Quiet streets looks at the nearest motorway, major or main road, busy street and railway line, and how far each one's noise
 				carries (about 300 m for a motorway, 50 m for a busy street). Tunnels don't count, and it can't see walls, traffic levels or
 				nightlife. Few hills is the average slope across the area, from a 90 m terrain model, so a single steep street can be missed.
+				Sports grounds counts mapped pitches, courts, golf courses and stadiums, including private ones in gardens. Airports &
+				intercity trains is the straight-line distance to the nearest international airport and to the nearest station with
+				high-speed, night or other long-distance trains.
 			</p>
 			<p>
 				Each place you go often is timed by the quickest way you'd travel: walking, cycling or driving on OpenStreetMap roads and

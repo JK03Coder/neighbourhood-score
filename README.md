@@ -16,8 +16,10 @@ Add the places you're considering to a shortlist to rank and compare them side b
 | Running paths | km of paths through parks and woods |
 | Bike share docks | distance to the nearest docking station and how many there are; each place you go often also shows its nearest dock |
 | Gyms & sports centres | distance to the nearest gym, sports centre or outdoor gym, and how many there are |
+| Sports grounds | distance to the nearest pitch, court, golf course or stadium, and how many there are, by sport |
 | Cheap groceries | walk to the nearest supermarket and the nearest budget chain (with real walking routes) |
 | Cafés & restaurants, Healthcare, Schools & childcare | distance to the nearest, and how many there are |
+| Airports & intercity trains | straight-line distance to the nearest international airport (full marks within 10 km, none from 50 km) and to the nearest station with high-speed, night or other long-distance trains (full marks within 1.5 km, none from 5 km) |
 
 The total is the average of the categories, weighted by the sliders. A weight of 0 leaves a category out and hides it from the map.
 
@@ -31,7 +33,7 @@ Everything is open source:
 - [OpenFreeMap](https://openfreemap.org) vector tiles (OpenStreetMap data) serve as both the basemap and the scoring data. They are decoded in the browser with `@mapbox/vector-tile`.
 - [Photon](https://photon.komoot.io) for address search, and for gyms, which the vector tiles leave out.
 - [FOSSGIS OSRM](https://routing.openstreetmap.de) for walking routes to supermarkets.
-- [Transitous](https://transitous.org) (open-source MOTIS) for commute times by public transport, walking, cycling and driving.
+- [Transitous](https://transitous.org) (open-source MOTIS) for commute times by public transport, walking, cycling and driving, and for which stations have long-distance trains. International airports come from the coarse zoom-8 OpenFreeMap tiles, which label them.
 - [Open-Meteo](https://open-meteo.com) (open source) for ground heights, from the Copernicus GLO-90 terrain model.
 
 No API keys are needed.
@@ -66,7 +68,7 @@ Cloudflare doesn't receive this repository's pushes directly, so `.github/workfl
 The free services have terms; this is how the site meets them:
 
 - **Contact email:** launchniche.apps@gmail.com is in the page footer, as both [FOSSGIS](https://www.fossgis.de/arbeitsgruppen/osm-server/nutzungsbedingungen/) and [Transitous](https://transitous.org/api/) require. Update it there if it changes.
-- **Open source and non-commercial:** the code is public under the MIT licence and the site is non-commercial, as [Transitous](https://transitous.org/api/) requires. Contact them before going over about 720 trip lookups a day; each place you go often costs one lookup per scored address.
+- **Open source and non-commercial:** the code is public under the MIT licence and the site is non-commercial, as [Transitous](https://transitous.org/api/) requires. Contact them before going over about 720 trip lookups a day; each scored address costs one stop lookup, plus one trip lookup per place you go often.
 - **FOSSGIS** allows one request a second (the site spaces its requests) and isn't for high-traffic websites.
 - **Open-Meteo** is free for non-commercial use with credit to it and the Copernicus programme, which sits next to the hills stats and in the footer. It counts each of the 49 height samples as a call (600 a minute, 10,000 a day, per visitor), so someone scoring more than about a dozen places a minute gets scores without hills until the limit resets.
 

@@ -1,4 +1,4 @@
-import { Bike, Briefcase, Bus, Cross, Dumbbell, Footprints, Mountain, Route, School, ShoppingCart, TrainFront, Trees, Utensils, VolumeX } from 'lucide-static';
+import { Bike, Briefcase, Bus, Cross, Dumbbell, Footprints, Mountain, Plane, Route, School, ShoppingCart, TrainFront, Trees, Trophy, Utensils, VolumeX } from 'lucide-static';
 import type { Feat, P } from './tiles.ts';
 
 export const RADIUS = 1000; // metres: about a 15-minute walk
@@ -31,7 +31,7 @@ export type Category = {
 	color: string;
 	icon: string; // Lucide SVG markup
 	weight: number; // default importance, 0–10
-	layer: 'poi' | 'transportation' | 'landcover' | 'elevation'; // OpenMapTiles layer the selector applies to, or ground heights
+	layer: 'poi' | 'transportation' | 'landcover' | 'elevation' | 'away'; // OpenMapTiles layer the selector applies to, ground heights, or airports and stations
 	where: Where;
 	lines?: Where; // extra lines drawn on the map only
 };
@@ -71,6 +71,9 @@ export const CATEGORIES: Category[] = [
 	{ id: 'running', name: 'Running paths', color: '#c2255c', icon: Footprints, weight: 4, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['footway', 'path', 'cycleway', 'bridleway'] }, { class: ['track'] }] },
 	{ id: 'gyms', name: 'Gyms & sports centres', color: '#343a40', icon: Dumbbell, weight: 3, layer: 'poi', where: [GYM_TAGS] },
+	// Pitches and courts by sport, golf courses and stadiums. Private courts in gardens count too: the tiles don't say which are private.
+	{ id: 'sport', name: 'Sports grounds', color: '#ae3ec9', icon: Trophy, weight: 2, layer: 'poi',
+		where: [{ class: ['pitch', 'golf', 'stadium', 'tennis'] }] },
 	{ id: 'groceries', name: 'Cheap groceries', color: '#0b7a75', icon: ShoppingCart, weight: 5, layer: 'poi',
 		where: [{ subclass: ['supermarket'] }] },
 	{ id: 'food', name: 'Cafés & restaurants', color: '#b06a00', icon: Utensils, weight: 3, layer: 'poi',
@@ -78,7 +81,9 @@ export const CATEGORIES: Category[] = [
 	{ id: 'health', name: 'Healthcare', color: '#d42a2a', icon: Cross, weight: 3, layer: 'poi',
 		where: [{ class: ['pharmacy', 'doctors', 'dentist', 'hospital'] }] },
 	{ id: 'schools', name: 'Schools & childcare', color: '#8c5a2b', icon: School, weight: 2, layer: 'poi',
-		where: [{ class: ['school'] }] }
+		where: [{ class: ['school'] }] },
+	// Beyond the map data: looked up separately, so it has no map layer and takes ink.
+	{ id: 'away', name: 'Airports & intercity trains', color: '#191919', icon: Plane, weight: 1, layer: 'away', where: [] }
 ];
 const PARK_NAMES: Where = [{ class: ['park'] }];
 
@@ -99,6 +104,10 @@ export const keep = (layer: string, p: Record<string, unknown>) =>
 export type Poi = { name: string; d: number; ll: [number, number]; sub: string };
 export type Shop = Poi & { budget: boolean };
 /** `trails` are the path segments that earned the running score, in local metres. */
+/** International airports (from the coarse tiles) and stations with long-distance trains, `reach` metres round; `sub` is the kind of train. */
+export type Away = { airports: Feat[]; stations: Poi[]; reach: number };
+const SPORTS: Record<string, string> = { soccer: 'football', multi: 'multi-sport', golf_course: 'golf', cricket_nets: 'cricket nets' };
+
 export type Result = { scores: Record<string, number>; facts: Record<string, string[]>; shops: Shop[]; trails: P[][]; gyms: Poi[] };
 
 const dist = (p: P) => Math.hypot(p[0], p[1]);
@@ -124,8 +133,8 @@ function inside([x, y]: P, rings: P[][]) {
 	return odd;
 }
 
-/** Scores every category 0–100 for features around the origin, and hills from ground heights at GRID, if given. */
-export function analyse(feats: Feat[], heights?: number[]): Result {
+/** Scores every category 0–100 for features around the origin, hills from ground heights at GRID, and airports and stations, if given. */
+export function analyse(feats: Feat[], heights?: number[], away?: Away): Result {
 	const of = (layer: string, where: Where) => feats.filter((f) => f.layer === layer && matches(f.p, where));
 	const cat = (id: string) => {
 		const c = CATEGORIES.find((c) => c.id === id)!;
@@ -253,6 +262,36 @@ export function analyse(feats: Feat[], heights?: number[]): Result {
 	scores.schools = poiScore(schools, 3);
 	facts.schools = [schools[0] ? `Nearest: ${at(schools[0])}` : 'No schools nearby', `Schools and childcare within 1 km: ${within(schools)}`];
 
+	const sport = pois(cat('sport'), true);
+	const kinds: Record<string, number> = {};
+	for (const x of sport.filter((x) => x.d <= RADIUS))
+		for (const k of x.sub.split(';')) {
+			const name = SPORTS[k] ?? (k ? k.replaceAll('_', ' ') : 'other'); // a pitch with no sport mapped
+			kinds[name] = (kinds[name] ?? 0) + 1;
+		}
+	const top = Object.entries(kinds).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => `${n} ${k}`);
+	const golf = sport.find((x) => x.sub === 'golf_course'), stadium = sport.find((x) => x.sub === 'stadium');
+	scores.sport = poiScore(sport, 10);
+	facts.sport = [
+		top.length ? `Within 1 km: ${top.join(', ')}` : 'No pitches, courts or sports grounds within 1 km',
+		golf ? `Golf: ${at(golf)}` : '',
+		stadium ? `Stadium: ${at(stadium)}` : ''
+	];
+
+	if (away) {
+		const air = away.airports
+			.map((f) => ({ name: `${f.p.name}${f.p.iata ? ` (${f.p.iata})` : ''}`, d: dist(f.geom[0][0]) }))
+			.sort((a, b) => a.d - b.d)[0];
+		const rail = away.stations[0];
+		const a = air ? Math.min(1, Math.max(0, (50000 - air.d) / 40000)) : 0; // full marks within 10 km, none from 50 km
+		const t = rail ? Math.min(1, Math.max(0, (5000 - rail.d) / 3500)) : 0; // full marks within 1.5 km, none from 5 km
+		scores.away = 100 * (0.7 * Math.max(a, t) + 0.3 * Math.min(a, t)); // either one gets you away; both is better
+		facts.away = [
+			air ? `Airport: ${air.name} · ${fmtDist(air.d)} away` : 'No international airport within 80 km',
+			rail ? `${rail.sub[0].toUpperCase()}${rail.sub.slice(1)} trains: ${rail.name} · ${fmtDist(rail.d)}` : `No long-distance trains within ${fmtDist(away.reach)}`
+		];
+	} else facts.away = ["Couldn't look up airports and stations, so they're left out"];
+
 	for (const id in facts) facts[id] = facts[id].filter(Boolean);
 	return { scores, facts, shops, trails, gyms };
 }
@@ -267,9 +306,9 @@ export function total(scores: Record<string, number>, weights: Record<string, nu
 /** Starting points for the sliders; anything not listed keeps its default. */
 export const PRESETS: Record<string, Record<string, number>> = {
 	Balanced: {},
-	'Car-free': { commute: 8, cycling: 8, bikeshare: 6, rail: 9, bus: 7, groceries: 7, health: 5, hills: 4, quiet: 2, gyms: 2, schools: 1 },
-	Family: { schools: 9, parks: 9, quiet: 7, health: 6, groceries: 6, hills: 3, cycling: 3, food: 2, gyms: 1 },
-	Active: { running: 9, gyms: 8, cycling: 8, bikeshare: 4, parks: 8, groceries: 4, bus: 3, schools: 1 }
+	'Car-free': { commute: 8, cycling: 8, bikeshare: 6, away: 4, rail: 9, bus: 7, groceries: 7, health: 5, hills: 4, quiet: 2, gyms: 2, schools: 1 },
+	Family: { sport: 4, schools: 9, parks: 9, quiet: 7, health: 6, groceries: 6, hills: 3, cycling: 3, food: 2, gyms: 1 },
+	Active: { running: 9, gyms: 8, sport: 7, cycling: 8, bikeshare: 4, parks: 8, groceries: 4, bus: 3, schools: 1 }
 };
 
 /** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */

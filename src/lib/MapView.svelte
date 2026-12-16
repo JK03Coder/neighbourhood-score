@@ -92,7 +92,7 @@
 				// Areas and lines go under the base labels; points, labels and the overlay go on top.
 				const rank = (c: (typeof CATEGORIES)[number]) => (c.layer === 'landcover' || c.id === 'quiet' ? 0 : c.id === 'running' ? 1 : c.id === 'food' ? 2 : 3);
 				for (const c of [...CATEGORIES].sort((a, b) => rank(a) - rank(b))) {
-					if (c.layer === 'elevation') continue; // hills have no map layer
+					if (c.layer === 'elevation' || c.layer === 'away') continue; // hills, airports and stations have no map layer
 					if (c.id === 'running') mm.addLayer({ id: c.id, type: 'line', ...mark('trail'), ...line(c.color, 2) }, below);
 					else if (c.id === 'quiet') // a band under the roads and railways that cost it points; an opaque tint of its ink, so overlaps don't darken
 						mm.addLayer({ id: c.id, type: 'line', ...tiles(c.layer, c.where), layout: { 'line-cap': 'round' },
@@ -173,7 +173,7 @@
 	<details class="key" open={wide}>
 		<summary>Key <span>· tap to show or hide</span></summary>
 		<ul>
-			{#each CATEGORIES.filter((c) => c.layer !== 'elevation' && weights[c.id] > 0) as c (c.id)}
+			{#each CATEGORIES.filter((c) => c.layer !== 'elevation' && c.layer !== 'away' && weights[c.id] > 0) as c (c.id)}
 				{@const shown = !hidden.includes(c.id)}
 				<li>
 					<button aria-pressed={shown} onclick={() => toggle(c.id)} title={shown ? 'Hide from the map' : 'Show on the map'}>

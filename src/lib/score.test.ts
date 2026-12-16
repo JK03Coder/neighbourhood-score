@@ -125,3 +125,25 @@ test('decodes encoded polylines', async () => {
 	// Google's documented example, at precision 5
 	assert.deepEqual(decode('_p~iF~ps|U_ulLnnqC_mqNvxq`@', 5), [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]]);
 });
+
+test('sports grounds and getting away', () => {
+	const poi = (p: Record<string, string>, x: number, y: number): Feat => ({ layer: 'poi', p, type: 1, geom: [[[x, y]]], ll: [0, 0] });
+	const r = analyse(
+		[
+			poi({ class: 'pitch', subclass: 'soccer;basketball' }, 100, 0),
+			poi({ class: 'pitch', subclass: 'basketball' }, 300, 0),
+			poi({ class: 'pitch', subclass: '' }, 400, 0),
+			poi({ class: 'golf', subclass: 'golf_course', name: 'Links' }, 0, 800)
+		],
+		undefined,
+		{
+			airports: [poi({ class: 'international', name: 'Far Airport', iata: 'FAR' }, 30000, 0)],
+			stations: [{ name: 'Central', d: 1000, ll: [0, 0], sub: 'high-speed' }],
+			reach: 5000
+		}
+	);
+	assert.deepEqual(r.facts.sport, ['Within 1 km: 2 basketball, 1 football, 1 other, 1 golf', 'Golf: Links · 800 m, ~13 min walk']);
+	assert.deepEqual(r.facts.away, ['Airport: Far Airport (FAR) · 30 km away', 'High-speed trains: Central · 1 km']);
+	assert.equal(Math.round(r.scores.away), 85); // the station gets full marks, the airport half
+	assert.equal(analyse([]).scores.away, undefined); // lookup failed: left out of the total
+});
