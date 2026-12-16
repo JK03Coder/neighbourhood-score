@@ -1,3 +1,4 @@
+import { Bike, Briefcase, Bus, Cross, Dumbbell, Footprints, Mountain, School, ShoppingCart, TrainFront, Trees, Utensils, VolumeX } from 'lucide-static';
 import type { Feat, P } from './tiles.ts';
 
 export const RADIUS = 1000; // metres: about a 15-minute walk
@@ -28,6 +29,7 @@ export type Category = {
 	id: string;
 	name: string;
 	color: string;
+	icon: string; // Lucide SVG markup
 	weight: number; // default importance, 0–10
 	layer: 'poi' | 'transportation' | 'landcover' | 'elevation'; // OpenMapTiles layer the selector applies to, or ground heights
 	where: Where;
@@ -46,31 +48,30 @@ const LOUD: { name: string; reach: number; where: Where[number] }[] = [
 /** Looked up in Photon, not the tiles: OpenMapTiles leaves gyms (leisure=fitness_centre) out. */
 export const GYM_TAGS = { leisure: ['fitness_centre', 'sports_centre', 'fitness_station'] };
 
-// Hues are the validated categorical palette. Schools take neutral grey as the ninth; rather than a tenth hue,
-// gyms share running's pink, drawn as dots where running is lines. Quiet streets, scored on what's absent, and hills, which
-// have no map layer, take ink.
+// Each hue carries a white icon on the map, so all are dark enough for 3:1 contrast with white (score.test.ts checks).
+// Quiet streets, scored on what's absent, and hills, which have no map layer, take ink.
 export const CATEGORIES: Category[] = [
-	{ id: 'cycling', name: 'Protected bike paths', color: '#257de0', weight: 5, layer: 'transportation',
+	{ id: 'cycling', name: 'Protected bike paths', color: '#1c6fd1', icon: Bike, weight: 5, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['cycleway'] }, { class: ['path'], bicycle: ['designated'] }] },
-	{ id: 'rail', name: 'Trains & trams', color: '#6a4ce2', weight: 5, layer: 'poi',
+	{ id: 'rail', name: 'Trains & trams', color: '#6741d9', icon: TrainFront, weight: 5, layer: 'poi',
 		where: [{ class: ['railway'], subclass: ['station', 'halt', 'subway', 'tram_stop'] }],
 		lines: [{ class: ['rail', 'transit'], service: [null] }] },
-	{ id: 'bus', name: 'Buses', color: '#f47230', weight: 4, layer: 'poi', where: [{ class: ['bus'] }] },
-	{ id: 'parks', name: 'Parks & green space', color: '#008a17', weight: 5, layer: 'landcover',
+	{ id: 'bus', name: 'Buses', color: '#d9480f', icon: Bus, weight: 4, layer: 'poi', where: [{ class: ['bus'] }] },
+	{ id: 'parks', name: 'Parks & green space', color: '#2b8a3e', icon: Trees, weight: 5, layer: 'landcover',
 		where: [{ subclass: ['park', 'recreation_ground', 'village_green'] }, { class: ['wood'] }] },
-	{ id: 'quiet', name: 'Quiet streets', color: '#191919', weight: 3, layer: 'transportation',
+	{ id: 'quiet', name: 'Quiet streets', color: '#191919', icon: VolumeX, weight: 3, layer: 'transportation',
 		where: LOUD.map((l) => ({ ...l.where, brunnel: [null, 'bridge', 'ford'] })) },
-	{ id: 'hills', name: 'Few hills', color: '#191919', weight: 2, layer: 'elevation', where: [] },
-	{ id: 'running', name: 'Running paths', color: '#ee7fac', weight: 4, layer: 'transportation',
+	{ id: 'hills', name: 'Few hills', color: '#191919', icon: Mountain, weight: 2, layer: 'elevation', where: [] },
+	{ id: 'running', name: 'Running paths', color: '#c2255c', icon: Footprints, weight: 4, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['footway', 'path', 'cycleway', 'bridleway'] }, { class: ['track'] }] },
-	{ id: 'gyms', name: 'Gyms & sports centres', color: '#ee7fac', weight: 3, layer: 'poi', where: [GYM_TAGS] },
-	{ id: 'groceries', name: 'Cheap groceries', color: '#f2a600', weight: 5, layer: 'poi',
+	{ id: 'gyms', name: 'Gyms & sports centres', color: '#343a40', icon: Dumbbell, weight: 3, layer: 'poi', where: [GYM_TAGS] },
+	{ id: 'groceries', name: 'Cheap groceries', color: '#0b7a75', icon: ShoppingCart, weight: 5, layer: 'poi',
 		where: [{ subclass: ['supermarket'] }] },
-	{ id: 'food', name: 'Cafés & restaurants', color: '#00b894', weight: 3, layer: 'poi',
+	{ id: 'food', name: 'Cafés & restaurants', color: '#b06a00', icon: Utensils, weight: 3, layer: 'poi',
 		where: [{ class: ['cafe', 'restaurant', 'fast_food', 'bar', 'beer', 'ice_cream'] }] },
-	{ id: 'health', name: 'Healthcare', color: '#ec4647', weight: 3, layer: 'poi',
+	{ id: 'health', name: 'Healthcare', color: '#d42a2a', icon: Cross, weight: 3, layer: 'poi',
 		where: [{ class: ['pharmacy', 'doctors', 'dentist', 'hospital'] }] },
-	{ id: 'schools', name: 'Schools & childcare', color: '#666666', weight: 2, layer: 'poi',
+	{ id: 'schools', name: 'Schools & childcare', color: '#8c5a2b', icon: School, weight: 2, layer: 'poi',
 		where: [{ class: ['school'] }] }
 ];
 const PARK_NAMES: Where = [{ class: ['park'] }];
@@ -262,7 +263,7 @@ export const PRESETS: Record<string, Record<string, number>> = {
 };
 
 /** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */
-export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', weight: 5 };
+export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', icon: Briefcase, weight: 5 };
 export const MODES = [
 	{ id: 'walk', name: 'Walk' },
 	{ id: 'bike', name: 'Bike' },

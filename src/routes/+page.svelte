@@ -289,7 +289,7 @@
 			{#each ROWS as c (c.id)}
 				{@const s = scores?.[c.id]}
 				<li class:off={weights[c.id] === 0} style:--c={c.color}>
-					<span class="name">{c.name}</span>
+					<span class="name"><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</span>
 					<span class="val">{s === undefined ? '–' : Math.round(s)}</span>
 					<div class="meter" aria-hidden="true"><i style:width="{s ?? 0}%"></i></div>
 					<label for="w-{c.id}">Importance</label>
@@ -386,7 +386,7 @@
 									{#each ROWS as c (c.id)}
 										{@const best = Math.max(...ranked.map((s) => s.all[c.id] ?? -1))}
 										<tr class:off={weights[c.id] === 0} style:--c={c.color}>
-											<th scope="row">{c.name}</th>
+											<th scope="row"><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</th>
 											{#each ranked as s (ll(s.place))}
 												{@const v = s.all[c.id]}
 												<td class:best={v === best}>{v === undefined ? '–' : Math.round(v)}</td>
@@ -404,7 +404,7 @@
 		{#if result}
 			{#each CATEGORIES as c (c.id)}
 				<div class="stat" class:off={weights[c.id] === 0} style:--c={c.color}>
-					<h3>{c.name}</h3>
+					<h3><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</h3>
 					<ul>
 						{#each result.facts[c.id] as fact}<li>{fact}</li>{/each}
 					</ul>
@@ -678,7 +678,27 @@
 	}
 	.name {
 		grid-column: 1 / 3;
+		display: flex;
+		align-items: center;
+		gap: 8px;
 		font-weight: 600;
+	}
+	.ico {
+		display: inline-flex;
+		flex: none;
+		color: var(--c);
+	}
+	.ico :global(svg) {
+		width: 18px;
+		height: 18px;
+	}
+	tbody .ico {
+		margin-right: 6px;
+		vertical-align: -3px;
+	}
+	tbody .ico :global(svg) {
+		width: 14px;
+		height: 14px;
 	}
 	.val,
 	.w {
@@ -730,13 +750,6 @@
 		margin: 0 0 4px;
 		font-size: 14px;
 	}
-	.stat h3::before {
-		content: '';
-		width: 10px;
-		height: 10px;
-		border-radius: 50%;
-		background: var(--c);
-	}
 	.stat ul,
 	.shops {
 		list-style: none;
@@ -773,7 +786,7 @@
 		padding: 0 6px;
 		border-radius: 999px;
 		color: var(--ink);
-		background: color-mix(in srgb, #f2a600 30%, #fff);
+		background: color-mix(in srgb, var(--c) 18%, #fff);
 	}
 	.empty {
 		color: var(--ink-2);

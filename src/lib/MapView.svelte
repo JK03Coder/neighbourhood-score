@@ -18,6 +18,7 @@
 
 	let el: HTMLDivElement;
 	let map = $state<Map>();
+	let wide = $state(false); // the prerendered page can't know the screen size
 	const INK = '#191919';
 	const STATIONS: Where = [{ class: ['railway'], subclass: ['station', 'halt', 'subway'] }];
 	const zoomed = (lo: number, hi: number): ExpressionSpecification => ['interpolate', ['linear'], ['zoom'], 12, lo, 16, hi];
@@ -31,19 +32,25 @@
 		layout: { 'line-cap': 'round' as const },
 		paint: { 'line-color': color, 'line-width': zoomed(width / 2, width * 1.5) }
 	});
-	const dot = (color: string) => ({
+	/** A white Lucide icon on a disc of the category's colour, `px` across: map markers and the key share it. */
+	const badge = (c: (typeof CATEGORIES)[number], px: number) =>
+		`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="${c.color}" stroke="#fff" stroke-width="2.5"/>` +
+		`<g transform="translate(10.4 10.4) scale(0.8)" fill="none" stroke="#fff" color="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${c.icon.replace(/^[^>]*>|<\/svg>\s*$/g, '')}</g></svg>`;
+	const icons = (id: string) => ({
 		minzoom: 12,
-		paint: { 'circle-color': color, 'circle-radius': zoomed(2.5, 6), 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5 }
+		// prefixed: the base style's sprite already has a 'bus'
+		layout: { 'icon-image': `ns-${id}`, 'icon-size': zoomed(0.5, 1), 'icon-allow-overlap': true }
 	});
 	const label = (font: string, size: number) => ({
 		'text-font': [font],
 		'text-size': size,
 		'text-anchor': 'top' as const,
-		'text-offset': [0, 0.7] as [number, number]
+		'text-offset': [0, 1.1] as [number, number] // clear of the icon
 	});
 	const halo = { 'text-color': INK, 'text-halo-color': '#fff', 'text-halo-width': 1.5 };
 
 	onMount(() => {
+		wide = matchMedia('(min-width: 961px)').matches;
 		let m: Map | undefined;
 		import('maplibre-gl').then((ml) => {
 			ml.setWorkerUrl(workerUrl);
@@ -58,8 +65,15 @@
 			const tip = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
 			const pois = CATEGORIES.filter((c) => c.layer === 'poi').map((c) => c.id);
 
-			m.on('load', () => {
+			m.on('load', async () => {
 				const mm = m!;
+				// Icons are drawn at 3× and shown at 20 px, so they stay sharp on high-density screens.
+				await Promise.all(CATEGORIES.filter((c) => c.layer === 'poi').map(async (c) => {
+					const img = new Image();
+					img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(badge(c, 60))}`;
+					await img.decode();
+					mm.addImage(`ns-${c.id}`, img, { pixelRatio: 3 });
+				}));
 				mm.addSource('marks', { type: 'geojson', data: marks });
 				const below = mm.getStyle().layers.find((l) => l.type === 'symbol')?.id; // keep street names on top
 				const roads = mm.getStyle().layers.find((l) => 'source-layer' in l && l['source-layer'] === 'transportation')?.id;
@@ -71,11 +85,11 @@
 					else if (c.id === 'quiet') // a band under the roads and railways that cost it points; an opaque tint of its ink, so overlaps don't darken
 						mm.addLayer({ id: c.id, type: 'line', ...tiles(c.layer, c.where), layout: { 'line-cap': 'round' },
 							paint: { 'line-color': '#cdcdcd', 'line-width': zoomed(8, 28) } }, roads);
-					else if (c.id === 'gyms') mm.addLayer({ id: c.id, type: 'circle', ...mark('gym'), ...dot(c.color) }); // from Photon, not the tiles
+					else if (c.id === 'gyms') mm.addLayer({ id: c.id, type: 'symbol', ...mark('gym'), ...icons(c.id) }); // from Photon, not the tiles
 					else if (c.layer === 'landcover')
 						mm.addLayer({ id: c.id, type: 'fill', ...tiles(c.layer, c.where), paint: { 'fill-color': c.color, 'fill-opacity': 0.22 } }, below);
 					else if (c.layer === 'transportation') mm.addLayer({ id: c.id, type: 'line', ...tiles(c.layer, c.where), ...line(c.color, 2.5) }, below);
-					else mm.addLayer({ id: c.id, type: 'circle', ...tiles(c.layer, c.where), ...dot(c.color) });
+					else mm.addLayer({ id: c.id, type: 'symbol', ...tiles(c.layer, c.where), ...icons(c.id) });
 					if (c.lines) mm.addLayer({ id: `${c.id}-lines`, type: 'line', ...tiles('transportation', c.lines), ...line(c.color, 2.5) }, below);
 				}
 				for (const [id, where] of [['rail', STATIONS], ['groceries', CATEGORIES.find((c) => c.id === 'groceries')!.where]] as const)
@@ -88,7 +102,7 @@
 				mm.addLayer({ id: 'marks-center', type: 'circle', ...mark('center'),
 					paint: { 'circle-color': INK, 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
 				mm.addLayer({ id: 'marks-label', type: 'symbol', ...mark('label'),
-					layout: { 'text-field': ['get', 'text'], 'text-allow-overlap': true, ...label('Noto Sans Bold', 12), 'text-anchor': 'bottom', 'text-offset': [0, -0.8] },
+					layout: { 'text-field': ['get', 'text'], 'text-allow-overlap': true, ...label('Noto Sans Bold', 12), 'text-anchor': 'bottom', 'text-offset': [0, -1.1] },
 					paint: { ...halo, 'text-halo-width': 2 } });
 				map = mm;
 			});
@@ -123,11 +137,72 @@
 	});
 </script>
 
-<div class="map" bind:this={el} role="region" aria-label="Map. Click anywhere to score that spot."></div>
+<div class="wrap">
+	<div class="map" bind:this={el} role="region" aria-label="Map. Click anywhere to score that spot."></div>
+	<!-- Open on wide screens; on phones it would cover much of the map. -->
+	<details class="key" open={wide}>
+		<summary>Key</summary>
+		<ul>
+			{#each CATEGORIES.filter((c) => c.layer !== 'elevation' && weights[c.id] > 0) as c (c.id)}
+				<li>
+					{#if c.layer === 'poi'}{@html badge(c, 18)}
+					{:else}<i class={c.layer} style:--c={c.id === 'quiet' ? '#cdcdcd' : c.color}></i>{/if}
+					{c.id === 'quiet' ? 'Noisy roads and railways' : c.name}
+				</li>
+			{/each}
+		</ul>
+	</details>
+</div>
 
 <style>
+	.wrap,
 	.map {
+		position: relative;
 		width: 100%;
 		height: 100%;
+	}
+	.key {
+		position: absolute;
+		left: 10px;
+		top: 10px; /* the credits take the bottom, and wrap onto several lines on phones */
+		max-width: calc(100% - 20px);
+		padding: 6px 10px;
+		border-radius: 8px;
+		background: rgba(255, 255, 255, 0.94);
+		box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+		font: 12px/1.3 system-ui, -apple-system, 'Segoe UI', sans-serif;
+		color: #191919;
+	}
+	summary {
+		cursor: pointer;
+		font-weight: 600;
+	}
+	.key ul {
+		list-style: none;
+		margin: 6px 0 0;
+		padding: 0;
+		display: grid;
+		gap: 4px;
+	}
+	.key li {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+	.key li > :global(svg),
+	.key i {
+		flex: none;
+		width: 18px;
+		height: 18px;
+	}
+	.key i {
+		background: var(--c); /* a line: a short thick stroke */
+		height: 4px;
+		border-radius: 2px;
+	}
+	.key i.landcover {
+		height: 12px;
+		border-radius: 3px;
+		background: color-mix(in srgb, var(--c) 30%, #fff);
 	}
 </style>

@@ -26,6 +26,7 @@ Everything is open source:
 
 - [SvelteKit](https://svelte.dev/docs/kit) 3 and Svelte 5, deployed with `@sveltejs/adapter-cloudflare` to Cloudflare Workers. The page is prerendered.
 - [MapLibre GL JS](https://maplibre.org) 6 for the map.
+- [Lucide](https://lucide.dev) icons (ISC licence) for the categories, on the map and in the side panels.
 - [OpenFreeMap](https://openfreemap.org) vector tiles (OpenStreetMap data) serve as both the basemap and the scoring data. They are decoded in the browser with `@mapbox/vector-tile`.
 - [Photon](https://photon.komoot.io) for address search, and for gyms, which the vector tiles leave out.
 - [FOSSGIS OSRM](https://routing.openstreetmap.de) for walking routes to supermarkets.

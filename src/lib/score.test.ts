@@ -108,3 +108,14 @@ test('distances read naturally', () => {
 	assert.equal(fmtMin(205), '3 h 25 min');
 	assert.equal(fmtMin(undefined), '–');
 });
+
+test('every category has an icon, and white icons on its colour get 3:1 contrast', () => {
+	const lum = (hex: string) => {
+		const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	for (const c of CATEGORIES) {
+		assert.match(c.icon, /<svg/, c.id);
+		assert.ok(1.05 / (lum(c.color) + 0.05) >= 3, `${c.id} ${c.color}`);
+	}
+});
