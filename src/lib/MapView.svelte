@@ -7,7 +7,7 @@
 	import type { FeatureCollection } from 'geojson';
 	import { onMount } from 'svelte';
 	import { Eye, EyeOff } from 'lucide-static';
-	import { CATEGORIES, COMMUTE, RADIUS, toFilter, type Where } from '#lib/score.ts';
+	import { CATEGORIES, COMMUTE, RADIUS, toFilter, type Mark, type Where } from '#lib/score.ts';
 
 	type Props = {
 		center: [number, number] | undefined; // lon, lat
@@ -49,14 +49,34 @@
 		layout: { 'line-cap': 'round' as const },
 		paint: { 'line-color': color, 'line-width': zoomed(width / 2, width * 1.5) }
 	});
-	/** A white Lucide icon on a disc of the category's colour, `px` across: map markers and the key share it. */
-	const badge = (c: { color: string; icon: string }, px: number) =>
-		`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="${c.color}" stroke="#fff" stroke-width="2.5"/>` +
-		`<g transform="translate(10.4 10.4) scale(0.8)" fill="none" stroke="#fff" color="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${c.icon.replace(/^[^>]*>|<\/svg>\s*$/g, '')}</g></svg>`;
+	const SHAPES: Record<Mark['shape'], string> = {
+		circle: '<circle cx="20" cy="20" r="17"/>',
+		square: '<rect x="3.5" y="3.5" width="33" height="33" rx="8"/>',
+		hex: '<path d="M20 3 34.7 11.5v17L20 37 5.3 28.5v-17z"/>',
+		pin: '<path d="M20 37C14.5 31 6 26 6 16.5a14 14 0 0 1 28 0c0 9.5-8.5 14.5-14 20.5z"/>'
+	};
+	/**
+	 * A Lucide icon on the category's shape, `px` across: map markers and the key share it. A white ring and a thin dark
+	 * edge keep it clear of both the light and the dark map, whatever the fill.
+	 */
+	const badge = (c: { color: string; icon: string; mark?: Mark }, px: number) => {
+		const { shape, fill = c.color, ink = '#fff' } = c.mark ?? { shape: 'circle' as const };
+		const ring = fill === '#ffffff' ? ink : '#fff';
+		const [cy, size] = shape === 'pin' ? [16.5, 18] : [20, 22];
+		return `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 40 40" stroke-linejoin="round">` +
+			`<g fill="${fill}" stroke="rgba(0,0,0,.55)" stroke-width="5">${SHAPES[shape]}</g><g fill="none" stroke="${ring}" stroke-width="2.5">${SHAPES[shape]}</g>` +
+			`<g transform="translate(${20 - size / 2} ${cy - size / 2}) scale(${size / 24})" fill="none" stroke="${ink}" color="${ink}" stroke-width="2.5" stroke-linecap="round">` +
+			`${c.icon.replace(/^[^>]*>|<\/svg>\s*$/g, '')}</g></svg>`;
+	};
 	const icons = (id: string) => ({
 		minzoom: 12,
-		// prefixed: the base style's sprite already has a 'bus'
-		layout: { 'icon-image': `ns-${id}`, 'icon-size': zoomed(0.5, 1), 'icon-allow-overlap': true }
+		layout: {
+			'icon-image': `ns-${id}`, // prefixed: the base style's sprite already has a 'bus'
+			'icon-size': zoomed(0.6, 1),
+			// Zoomed out, markers that would overlap give way, so the ones shown can be read; from street level, every one shows.
+			'icon-allow-overlap': ['step', ['zoom'], false, 15, true] as ExpressionSpecification,
+			'icon-padding': 1
+		}
 	});
 	const label = (font: string, size: number) => ({
 		'text-font': [font],
@@ -88,10 +108,10 @@
 			m.on('style.load', async () => {
 				const mm = m!;
 				const t = look(styleDark);
-				// Icons are drawn at 3× and shown at 20 px, so they stay sharp on high-density screens.
+				// Icons are drawn at 3× and shown at 24 px, so they stay sharp on high-density screens.
 				await Promise.all([...CATEGORIES.filter((c) => c.layer === 'poi'), COMMUTE].map(async (c) => {
 					const img = new Image();
-					img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(badge(c, 60))}`;
+					img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(badge(c, 72))}`;
 					await img.decode();
 					if (!mm.hasImage(`ns-${c.id}`)) mm.addImage(`ns-${c.id}`, img, { pixelRatio: 3 });
 				}));
@@ -132,7 +152,7 @@
 				mm.addLayer({ id: 'commute-lines', type: 'line', ...mark('trip-walk'), layout: { 'line-cap': 'round' },
 					paint: { 'line-color': t.ink, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
 				mm.addLayer({ id: 'commute-labels', type: 'symbol', ...mark('trip'),
-					layout: { 'icon-image': 'ns-commute', 'icon-size': 1.1, 'icon-allow-overlap': true, 'text-field': ['get', 'text'],
+					layout: { 'icon-image': 'ns-commute', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'text-field': ['get', 'text'],
 						'text-allow-overlap': true, ...label('Noto Sans Bold', 12) },
 					paint: { ...halo(t), 'text-halo-width': 2 } });
 				mm.addLayer({ id: 'spot', type: 'circle', ...mark('center'),
@@ -184,12 +204,12 @@
 			id: c.id,
 			label: c.id === 'quiet' ? 'Noisy roads and railways' : c.name,
 			swatch:
-				c.layer === 'poi' ? badge(c, 18) + (c.lines ? sw('line short', c.color) : '')
+				c.layer === 'poi' ? badge(c, 20) + (c.lines ? sw('line short', c.color) : '')
 				: c.id === 'quiet' ? sw('band', look(dark).band)
 				: sw(c.layer === 'landcover' ? 'area' : 'line', c.color)
 		})),
 		...(weights.groceries > 0 && has('route') ? [{ id: 'walks', label: 'Walks to the nearest supermarkets', swatch: sw('dots', look(dark).ink) }] : []),
-		...(weights.commute > 0 && has('trip') ? [{ id: 'commute', label: 'Your places, and the way there', swatch: badge(COMMUTE, 18) }] : []),
+		...(weights.commute > 0 && has('trip') ? [{ id: 'commute', label: 'Your places, and the way there', swatch: badge(COMMUTE, 20) }] : []),
 		...(has('center') ? [{ id: 'spot', label: 'Your spot, and 1 km around it', swatch: sw('ring', look(dark).ink) }] : [])
 	]);
 
@@ -231,6 +251,7 @@
 				</li>
 			{/each}
 		</ul>
+		<p class="note">Zoomed out, places close together hide behind each other; zoom in to see every one.</p>
 	</details>
 </div>
 
@@ -308,8 +329,13 @@
 		width: 34px;
 	}
 	.sw :global(svg) {
-		width: 18px;
-		height: 18px;
+		width: 20px;
+		height: 20px;
+	}
+	.note {
+		max-width: 240px;
+		margin: 6px 0 0;
+		color: var(--ink-2);
 	}
 	.sw :global(i) {
 		flex: none;

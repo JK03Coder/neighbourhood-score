@@ -1,7 +1,7 @@
 // Run with `npm test` (Node's built-in runner; no extra dependencies).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { analyse, BUDGET, CATEGORIES, GRID, commuteScore, fastest, fmtDist, fmtMin, GYM_TAGS, matches, toFilter, total, walkMin } from './score.ts';
+import { analyse, BUDGET, CATEGORIES, COMMUTE, GRID, commuteScore, fastest, fmtDist, fmtMin, GYM_TAGS, matches, toFilter, total, walkMin } from './score.ts';
 import { loadPlaces, type Feat } from './tiles.ts';
 
 const where = (id: string) => CATEGORIES.find((c) => c.id === id)!;
@@ -109,15 +109,32 @@ test('distances read naturally', () => {
 	assert.equal(fmtMin(undefined), '–');
 });
 
-test('every category has an icon, and white icons on its colour get 3:1 contrast', () => {
-	const lum = (hex: string) => {
-		const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
-		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+test('colours meet WCAG non-text contrast, and no two markers of one shape look alike', () => {
+	const lin = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+	const lum = (hex: string) => { const [r, g, b] = lin(hex); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+	const contrast = (a: string, b: string) => { const [lo, hi] = [lum(a), lum(b)].sort((x, y) => x - y); return (hi + 0.05) / (lo + 0.05); };
+	const lab = (hex: string) => {
+		const [r, g, b] = lin(hex);
+		const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+		const [x, y, z] = [(0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047, 0.2126 * r + 0.7152 * g + 0.0722 * b, (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883].map(f);
+		return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 	};
+	const marked = [...CATEGORIES.filter((c) => c.layer === 'poi'), COMMUTE];
 	for (const c of CATEGORIES) {
 		assert.match(c.icon, /<svg/, c.id);
-		assert.ok(1.05 / (lum(c.color) + 0.05) >= 3, `${c.id} ${c.color}`);
+		assert.ok(contrast(c.color, '#ffffff') >= 3, `${c.id} ${c.color} on the white panel`);
 	}
+	for (const c of marked) {
+		assert.ok(c.mark, `${c.id} has a marker`);
+		const { fill = c.color, ink = '#ffffff' } = c.mark!;
+		assert.ok(contrast(fill, ink) >= 3, `${c.id} glyph on its fill`);
+	}
+	for (const a of marked)
+		for (const b of marked) {
+			if (a === b || a.mark!.shape !== b.mark!.shape) continue;
+			const [p, q] = [a, b].map((c) => lab(c.mark!.fill ?? c.color));
+			assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]) >= 30, `${a.id} and ${b.id} look alike`);
+		}
 });
 
 test('decodes encoded polylines', async () => {

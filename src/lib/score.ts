@@ -34,7 +34,15 @@ export type Category = {
 	layer: 'poi' | 'transportation' | 'landcover' | 'elevation' | 'away'; // OpenMapTiles layer the selector applies to, ground heights, or airports and stations
 	where: Where;
 	lines?: Where; // extra lines drawn on the map only
+	mark?: Mark; // how its points look on the map
 };
+
+/**
+ * A map marker: a shape per family (transport square, everyday circle, sport hexagon, your places a pin), so colour is never
+ * the only cue. The fill defaults to the category colour; the glyph is white unless given. `color` stays dark enough for text
+ * and bars on a white panel, so light fills (yellow food, lime docks) are set here.
+ */
+export type Mark = { shape: 'circle' | 'square' | 'hex' | 'pin'; fill?: string; ink?: string };
 
 /** Noise sources and roughly how far their noise carries, in metres; tunnels don't count. */
 const LOUD: { name: string; reach: number; where: Where[number] }[] = [
@@ -57,30 +65,33 @@ export const GYM_TAGS = { leisure: ['fitness_centre', 'sports_centre', 'fitness_
 export const CATEGORIES: Category[] = [
 	{ id: 'cycling', name: 'Protected bike paths', color: '#1c6fd1', icon: Route, weight: 5, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['cycleway'] }, { class: ['path'], bicycle: ['designated'] }] },
-	{ id: 'rail', name: 'Trains & trams', color: '#6741d9', icon: TrainFront, weight: 5, layer: 'poi',
+	{ id: 'rail', name: 'Trains & trams', color: '#6741d9', icon: TrainFront, weight: 5, layer: 'poi', mark: { shape: 'square' },
 		where: [{ class: ['railway'], subclass: ['station', 'halt', 'subway', 'tram_stop'] }],
 		lines: [{ class: ['rail', 'transit'], service: [null] }] },
 	// Docking stations; OpenStreetMap tags the odd dockless drop-off point the same way.
-	{ id: 'bikeshare', name: 'Bike share docks', color: '#4f7d0b', icon: Bike, weight: 2, layer: 'poi', where: [DOCKS] },
-	{ id: 'bus', name: 'Buses', color: '#d9480f', icon: Bus, weight: 4, layer: 'poi', where: [{ class: ['bus'] }] },
+	{ id: 'bikeshare', name: 'Bike share docks', color: '#4f7d0b', icon: Bike, weight: 2, layer: 'poi', where: [DOCKS],
+		mark: { shape: 'square', fill: '#82c91e', ink: '#191919' } },
+	{ id: 'bus', name: 'Buses', color: '#c92a2a', icon: Bus, weight: 4, layer: 'poi', mark: { shape: 'square' }, where: [{ class: ['bus'] }] },
 	{ id: 'parks', name: 'Parks & green space', color: '#2b8a3e', icon: Trees, weight: 5, layer: 'landcover',
 		where: [{ subclass: ['park', 'recreation_ground', 'village_green'] }, { class: ['wood'] }] },
 	{ id: 'quiet', name: 'Quiet streets', color: '#191919', icon: VolumeX, weight: 3, layer: 'transportation',
 		where: LOUD.map((l) => ({ ...l.where, brunnel: [null, 'bridge', 'ford'] })) },
 	{ id: 'hills', name: 'Few hills', color: '#191919', icon: Mountain, weight: 2, layer: 'elevation', where: [] },
-	{ id: 'running', name: 'Running paths', color: '#c2255c', icon: Footprints, weight: 4, layer: 'transportation',
+	{ id: 'running', name: 'Running paths', color: '#e8590c', icon: Footprints, weight: 4, layer: 'transportation',
 		where: [{ class: ['path'], subclass: ['footway', 'path', 'cycleway', 'bridleway'] }, { class: ['track'] }] },
-	{ id: 'gyms', name: 'Gyms & sports centres', color: '#343a40', icon: Dumbbell, weight: 3, layer: 'poi', where: [GYM_TAGS] },
+	{ id: 'gyms', name: 'Gyms & sports centres', color: '#212529', icon: Dumbbell, weight: 3, layer: 'poi', mark: { shape: 'hex' }, where: [GYM_TAGS] },
 	// Pitches and courts by sport, golf courses and stadiums. Private courts in gardens count too: the tiles don't say which are private.
-	{ id: 'sport', name: 'Sports grounds', color: '#ae3ec9', icon: Trophy, weight: 2, layer: 'poi',
+	{ id: 'sport', name: 'Sports grounds', color: '#0c8599', icon: Trophy, weight: 2, layer: 'poi', mark: { shape: 'hex' },
 		where: [{ class: ['pitch', 'golf', 'stadium', 'tennis'] }] },
-	{ id: 'groceries', name: 'Cheap groceries', color: '#0b7a75', icon: ShoppingCart, weight: 5, layer: 'poi',
+	{ id: 'groceries', name: 'Cheap groceries', color: '#c2255c', icon: ShoppingCart, weight: 5, layer: 'poi', mark: { shape: 'circle' },
 		where: [{ subclass: ['supermarket'] }] },
 	{ id: 'food', name: 'Cafés & restaurants', color: '#b06a00', icon: Utensils, weight: 3, layer: 'poi',
+		mark: { shape: 'circle', fill: '#fab005', ink: '#191919' },
 		where: [{ class: ['cafe', 'restaurant', 'fast_food', 'bar', 'beer', 'ice_cream'] }] },
-	{ id: 'health', name: 'Healthcare', color: '#d42a2a', icon: Cross, weight: 3, layer: 'poi',
+	{ id: 'health', name: 'Healthcare', color: '#e03131', icon: Cross, weight: 3, layer: 'poi',
+		mark: { shape: 'circle', fill: '#ffffff', ink: '#e03131' }, // a red cross on white reads as medical
 		where: [{ class: ['pharmacy', 'doctors', 'dentist', 'hospital'] }] },
-	{ id: 'schools', name: 'Schools & childcare', color: '#8c5a2b', icon: School, weight: 2, layer: 'poi',
+	{ id: 'schools', name: 'Schools & childcare', color: '#8c5a2b', icon: School, weight: 2, layer: 'poi', mark: { shape: 'circle' },
 		where: [{ class: ['school'] }] },
 	// Beyond the map data: looked up separately, so it has no map layer and takes ink.
 	{ id: 'away', name: 'Airports & intercity trains', color: '#191919', icon: Plane, weight: 1, layer: 'away', where: [] }
@@ -312,7 +323,7 @@ export const PRESETS: Record<string, Record<string, number>> = {
 };
 
 /** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */
-export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', icon: Briefcase, weight: 5 };
+export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', icon: Briefcase, weight: 5, mark: { shape: 'pin' } as Mark };
 export const MODES = [
 	{ id: 'walk', name: 'Walk', after: 'walk' }, // `after` follows a time: "25 min walk"
 	{ id: 'bike', name: 'Bike', after: 'by bike' },
