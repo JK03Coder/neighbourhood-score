@@ -13,7 +13,8 @@
 
 	type Walk = { shop: Shop; why: string; m: number; min: number; line: [number, number][] };
 	type Trip = { place: Place; times?: Times | null; routes?: Routes; show?: Mode }; // null: the lookup failed; show: the route on the map
-	type Saved = { place: Place; scores: Record<string, number>; times: Record<string, Times | null> }; // times by trip, keyed by ll()
+	type Saved = { place: Place; scores: Record<string, number>; times: Record<string, Times | null | undefined> }; // times by trip, keyed by ll(); undefined: looking
+	type List = { name: string; places: Saved[] };
 
 	const ROWS = [COMMUTE, ...CATEGORIES];
 	let query = $state('');
@@ -28,7 +29,10 @@
 	let limit = $state(30); // minutes each way that still get full marks
 	let use = $state<Record<Mode, boolean>>({ walk: true, bike: true, transit: true, car: true });
 	let ready = $state(false); // settings read from the link or storage
-	let saved = $state<Saved[]>([]);
+	let lists = $state<List[]>([{ name: 'Shortlist', places: [] }]);
+	let active = $state(0); // the list shown, and the one the score's button adds to
+	let comparing = $state(false);
+	const list = $derived(lists[active] ?? lists[0]);
 	let copied = $state(false);
 	let fit = $state<[number, number][]>(); // points the map zooms out to show
 	let docks = $state<Record<string, { d: number; name: string } | null | undefined>>({}); // nearest bike share dock to each of your places, by ll(); null: none; undefined: looking
@@ -41,14 +45,14 @@
 	const scores = $derived(result && withCommute(result.scores, trips.map((t) => t.times)));
 	// The shortlist re-ranks live as you change the sliders, your places or your limit.
 	const ranked = $derived(
-		saved
+		list.places
 			.map((s) => {
 				const all = withCommute(s.scores, trips.map((t) => s.times[ll(t.place)]));
 				return { ...s, all, total: total(all, weights) };
 			})
 			.sort((a, b) => b.total - a.total)
 	);
-	const isSaved = $derived(!!place && saved.some((s) => ll(s.place) === ll(place!)));
+	const isSaved = $derived(!!place && list.places.some((s) => ll(s.place) === ll(place!)));
 	const score = $derived(scores && total(scores, weights));
 	const center = $derived<[number, number] | undefined>(place && [place.lon, place.lat]);
 	const feature = (kind: string, geometry: Geometry, text = ''): Feature => ({ type: 'Feature', properties: { kind, text }, geometry });
@@ -208,15 +212,20 @@
 
 	onMount(() => {
 		try {
-			saved = JSON.parse(stored('saved') ?? '[]').filter((s: Saved) => s?.place && s.scores && s.times);
+			const valid = (ps: Saved[] = []) => ps.filter((s) => s?.place && s.scores && s.times);
+			const kept = JSON.parse(stored('lists') ?? 'null');
+			if (kept?.lists?.length) {
+				lists = kept.lists.map((l: List) => ({ name: String(l.name || 'List'), places: valid(l.places) }));
+				active = Math.min(Math.max(0, kept.active | 0), lists.length - 1);
+			} else lists[0].places = valid(JSON.parse(stored('saved') ?? '[]')); // the single shortlist of earlier versions
 		} catch { /* unreadable: start a new shortlist */ }
 		fromQuery(location.search || (stored('setup') ?? '')); // a visit without a link picks up where you left off
 		ready = true;
 	});
 
 	$effect(() => {
-		const json = JSON.stringify(saved);
-		if (ready) store('saved', json);
+		const json = JSON.stringify({ lists, active });
+		if (ready) store('lists', json);
 	});
 
 	$effect(() => {
@@ -230,9 +239,9 @@
 	});
 
 	function toggleSave() {
-		if (isSaved) saved = saved.filter((s) => ll(s.place) !== ll(place!));
+		if (isSaved) list.places = list.places.filter((s) => ll(s.place) !== ll(place!));
 		else
-			saved.push({
+			list.places.push({
 				place: { ...place! },
 				scores: result!.scores,
 				times: Object.fromEntries(trips.filter((t) => t.times !== undefined).map((t) => [ll(t.place), t.times ?? null]))
@@ -240,16 +249,33 @@
 	}
 
 	// Saved places need times to your places too, including ones you add later.
-	const asked = new Set<string>();
 	$effect(() => {
-		for (const s of saved)
+		for (const s of lists.flatMap((l) => l.places))
 			for (const t of trips) {
 				const k = ll(t.place);
-				if (k in s.times || asked.has(`${ll(s.place)}>${k}`)) continue;
-				asked.add(`${ll(s.place)}>${k}`);
+				if (k in s.times) continue;
+				s.times[k] = undefined; // asked; not kept, so a lookup cut short by leaving is asked again next visit
 				travelTimes(s.place, [t.place]).then(([x]) => (s.times[k] = x?.times ?? null));
 			}
 	});
+
+	/** Names a new list, or renames `l`. */
+	function nameList(l?: List) {
+		const name = prompt('Name this list', l?.name ?? `List ${lists.length + 1}`)?.trim();
+		if (!name) return;
+		if (l) l.name = name;
+		else {
+			lists.push({ name, places: [] });
+			active = lists.length - 1;
+		}
+	}
+	function deleteList() {
+		if (list.places.length && !confirm(`Delete "${list.name}" and the ${list.places.length} places on it?`)) return;
+		lists.splice(active, 1);
+		if (!lists.length) lists.push({ name: 'Shortlist', places: [] });
+		active = Math.min(active, lists.length - 1);
+		comparing = false;
+	}
 
 	// Whether you could take a share bike: the nearest dock to each place you go, once per place.
 	const DOCK_REACH = 500; // metres: about a 6-minute walk
@@ -287,6 +313,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (comparing = false)} />
+
 <svelte:head>
 	<title>{place && score !== undefined ? `${score}/100 · ${place.label}` : 'Neighbourhood Score'}</title>
 	<meta
@@ -313,7 +341,7 @@
 				<p class="place">{place ? place.label || 'Finding a name for this spot…' : 'Search an address to score it.'}</p>
 				{#if result}
 					<p class="actions">
-						<button class="link" aria-pressed={isSaved} onclick={toggleSave}>{isSaved ? '★ On your shortlist' : '☆ Add to shortlist'}</button>
+						<button class="link" aria-pressed={isSaved} onclick={toggleSave}>{isSaved ? `★ In ${list.name}` : `☆ Add to ${list.name}`}</button>
 						<button class="link" onclick={copyLink}>{copied ? 'Link copied' : 'Copy link'}</button>
 					</p>
 				{/if}
@@ -379,6 +407,42 @@
 
 	<div class="map">
 		<MapView {center} {fit} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
+		{#if comparing && ranked.length > 1}
+			<div class="compare" role="dialog" aria-labelledby="compare-title">
+				<div class="compare-head">
+					<h2 id="compare-title">{list.name}</h2>
+					<button class="x" onclick={() => (comparing = false)} aria-label="Close the comparison">×</button>
+				</div>
+				<div class="scroll">
+					<table>
+						<thead>
+							<tr>
+								<td></td>
+								{#each ranked as s (ll(s.place))}
+									<th scope="col">
+										<button class="link" title="Score {s.place.label}" onclick={() => ((comparing = false), go({ ...s.place }))}>{s.place.label.split(',')[0]}</button>
+										<b>{s.total}</b>
+									</th>
+								{/each}
+							</tr>
+						</thead>
+						<tbody>
+							{#each ROWS as c (c.id)}
+								{@const best = Math.max(...ranked.map((s) => s.all[c.id] ?? -1))}
+								<tr class:off={weights[c.id] === 0} style:--c={c.color}>
+									<th scope="row"><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</th>
+									{#each ranked as s (ll(s.place))}
+										{@const v = s.all[c.id]}
+										<td class:best={v === best && ranked.length > 1}>{v === undefined ? '–' : Math.round(v)}</td>
+									{/each}
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				<p class="hint">Best in each row is highlighted. Faded rows count for nothing in your score.</p>
+			</div>
+		{/if}
 	</div>
 
 	<section class="side">
@@ -433,45 +497,34 @@
 			</div>
 		</div>
 
-		{#if saved.length}
-			<div class="block shortlist" role="region" aria-labelledby="shortlist-title">
-				<h2 id="shortlist-title">Your shortlist</h2>
+		<div class="block shortlist" role="region" aria-labelledby="lists-title">
+			<h2 id="lists-title">Your lists</h2>
+			<div class="listbar">
+				<select aria-label="Show list" bind:value={active} onchange={() => (comparing = false)}>
+					{#each lists as l, i}<option value={i}>{l.name} ({l.places.length})</option>{/each}
+				</select>
+				<button class="link" onclick={() => nameList()}>New</button>
+				<button class="link" onclick={() => nameList(list)}>Rename</button>
+				<button class="link" onclick={deleteList}>Delete</button>
+			</div>
+			{#if list.places.length}
 				<ol>
 					{#each ranked as s (ll(s.place))}
 						<li class:here={place && ll(s.place) === ll(place)}>
 							<b>{s.total}</b>
 							<button class="link" title={s.place.label} onclick={() => go({ ...s.place })}>{s.place.label}</button>
-							<button class="x" aria-label="Remove {s.place.label} from the shortlist"
-								onclick={() => (saved = saved.filter((x) => ll(x.place) !== ll(s.place)))}>×</button>
+							<button class="x" aria-label="Remove {s.place.label} from {list.name}"
+								onclick={() => (list.places = list.places.filter((x) => ll(x.place) !== ll(s.place)))}>×</button>
 						</li>
 					{/each}
 				</ol>
-				{#if saved.length > 1}
-					<details>
-						<summary>Compare side by side</summary>
-						<div class="scroll">
-							<table>
-								<thead>
-									<tr><td></td>{#each ranked as s, i (ll(s.place))}<th scope="col" title={s.place.label}>{i + 1}</th>{/each}</tr>
-								</thead>
-								<tbody>
-									{#each ROWS as c (c.id)}
-										{@const best = Math.max(...ranked.map((s) => s.all[c.id] ?? -1))}
-										<tr class:off={weights[c.id] === 0} style:--c={c.color}>
-											<th scope="row"><span class="ico" aria-hidden="true">{@html c.icon}</span>{c.name}</th>
-											{#each ranked as s (ll(s.place))}
-												{@const v = s.all[c.id]}
-												<td class:best={v === best}>{v === undefined ? '–' : Math.round(v)}</td>
-											{/each}
-										</tr>
-									{/each}
-								</tbody>
-							</table>
-						</div>
-					</details>
+				{#if list.places.length > 1}
+					<button class="compare-open" onclick={() => (comparing = true)}>Compare side by side</button>
 				{/if}
-			</div>
-		{/if}
+			{:else}
+				<p class="sub">Score an address, then tap “☆ Add to {list.name}” under the score. Lists rank their places by your sliders.</p>
+			{/if}
+		</div>
 
 		<details class="block">
 			<summary>How the score works</summary>
@@ -545,7 +598,81 @@
 	}
 	.map {
 		grid-area: map;
+		position: relative;
 		min-height: 0;
+	}
+	.compare {
+		position: absolute;
+		inset: 12px 12px auto;
+		max-height: calc(100% - 24px);
+		z-index: 2; /* over the map's key and controls */
+		display: flex;
+		flex-direction: column;
+		padding: 14px 16px;
+		border-radius: 10px;
+		background: #fff;
+		box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+	}
+	.compare-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+	}
+	.compare .scroll {
+		flex: 1;
+		overflow: auto;
+	}
+	.compare table {
+		font-size: 13px;
+	}
+	.compare thead th {
+		min-width: 90px;
+		max-width: 160px;
+		vertical-align: bottom;
+	}
+	.compare thead .link {
+		display: block;
+		margin-left: auto;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 100%;
+		font-weight: 600;
+	}
+	.compare thead b {
+		font-size: 20px;
+	}
+	.compare .hint {
+		margin: 8px 0 0;
+	}
+	.listbar {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		margin: 6px 0 0;
+		font-size: 12px;
+	}
+	.listbar select {
+		flex: 1;
+		min-width: 0;
+		padding: 4px 6px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: #fff;
+		font: inherit;
+		font-size: 13px;
+		color: var(--ink);
+	}
+	.compare-open {
+		margin-top: 10px;
+		padding: 6px 12px;
+		border: 0;
+		border-radius: 999px;
+		background: var(--ink);
+		font: inherit;
+		font-size: 13px;
+		color: #fff;
+		cursor: pointer;
 	}
 	.side {
 		grid-area: side;
@@ -672,6 +799,7 @@
 	}
 	td.best {
 		font-weight: 700;
+		background: color-mix(in srgb, var(--c) 14%, #fff);
 	}
 	.link {
 		border: 0;
