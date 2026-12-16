@@ -5,14 +5,14 @@
 	import MapView from '#lib/MapView.svelte';
 	import PlaceSearch, { nameAt, type Place } from '#lib/PlaceSearch.svelte';
 	import { loadFeatures, loadHeights, loadPlaces } from '#lib/tiles.ts';
-	import { osrm, travelTimes } from '#lib/travel.ts';
+	import { osrm, travelTimes, type Routes } from '#lib/travel.ts';
 	import {
 		analyse, CATEGORIES, COMMUTE, commuteScore, fastest, fmtDist, fmtMin, GRID, GYM_TAGS, keep, MODES, PRESETS, RADIUS, total, walkMin,
 		type Mode, type Result, type Shop, type Times
 	} from '#lib/score.ts';
 
 	type Walk = { shop: Shop; why: string; m: number; min: number; line: [number, number][] };
-	type Trip = { place: Place; times?: Times | null }; // null: the lookup failed
+	type Trip = { place: Place; times?: Times | null; routes?: Routes; show?: Mode }; // null: the lookup failed; show: the route on the map
 	type Saved = { place: Place; scores: Record<string, number>; times: Record<string, Times | null> }; // times by trip, keyed by ll()
 
 	const ROWS = [COMMUTE, ...CATEGORIES];
@@ -30,6 +30,7 @@
 	let ready = $state(false); // settings read from the link or storage
 	let saved = $state<Saved[]>([]);
 	let copied = $state(false);
+	let fit = $state<[number, number][]>(); // points the map zooms out to show
 
 	/** Map scores plus a commute score from these trip times, once there are any. */
 	function withCommute(map: Record<string, number>, times: (Times | null | undefined)[]): Record<string, number> {
@@ -59,6 +60,12 @@
 					...(result?.gyms.map((g) => feature('gym', { type: 'Point', coordinates: g.ll }, g.name)) ?? []),
 					...walks.map((w) => feature('route', { type: 'LineString', coordinates: w.line })),
 					...walks.map((w) => feature('label', { type: 'Point', coordinates: w.shop.ll }, `${w.shop.name} · ${w.min} min walk`)),
+					...trips.flatMap((t) => {
+						const m = shown(t), name = t.place.label.split(',')[0];
+						const at = feature('trip', { type: 'Point', coordinates: [t.place.lon, t.place.lat] },
+							m ? `${name} · ${fmtMin(t.times![m])} ${MODES.find((x) => x.id === m)!.after}` : name);
+						return [...(m ? t.routes![m]!.map((l) => feature(l.walk ? 'trip-walk' : 'trip-ride', { type: 'LineString', coordinates: l.line })) : []), at];
+					}),
 					feature('center', { type: 'Point', coordinates: [place.lon, place.lat] })
 				]
 			: []
@@ -112,6 +119,13 @@
 		}
 	}
 
+	/** The mode whose route a trip shows: the one picked, else the quickest way you'd travel. */
+	const shown = (t: Trip) => (t.show && t.routes?.[t.show] ? t.show : t.times ? fastest(t.times, use) : undefined);
+	function showRoute(t: Trip, m = shown(t)) {
+		t.show = m;
+		if (place && m && t.routes?.[m]) fit = [[place.lon, place.lat], ...t.routes[m]!.flatMap((l) => l.line)];
+	}
+
 	// Real walking routes from the FOSSGIS OSRM server (OpenStreetMap footpaths).
 	async function walk(from: Place, shop: Shop, why: string): Promise<Walk | undefined> {
 		const { routes } = await osrm(`routed-foot/route/v1/driving/${from.lon},${from.lat};${shop.ll[0]},${shop.ll[1]}?overview=full&geometries=geojson`);
@@ -124,9 +138,9 @@
 		const todo = [...list]; // a place removed meanwhile must not shift the answers onto the others
 		if (!place || !todo.length) return;
 		const id = run;
-		for (const t of todo) t.times = undefined;
-		const times = await travelTimes(place, todo.map((t) => t.place));
-		if (id === run) todo.forEach((t, i) => (t.times = times[i]));
+		for (const t of todo) t.times = t.routes = undefined;
+		const found = await travelTimes(place, todo.map((t) => t.place));
+		if (id === run) todo.forEach((t, i) => ((t.times = found[i]?.times ?? null), (t.routes = found[i]?.routes)));
 	}
 
 	function locate() {
@@ -219,7 +233,7 @@
 				const k = ll(t.place);
 				if (k in s.times || asked.has(`${ll(s.place)}>${k}`)) continue;
 				asked.add(`${ll(s.place)}>${k}`);
-				travelTimes(s.place, [t.place]).then(([x]) => (s.times[k] = x));
+				travelTimes(s.place, [t.place]).then(([x]) => (s.times[k] = x?.times ?? null));
 			}
 	});
 
@@ -238,7 +252,8 @@
 	function addTrip(p: Place) {
 		tripQuery = '';
 		trips.push({ place: p });
-		timeTrips([trips[trips.length - 1]]);
+		const t = trips[trips.length - 1];
+		timeTrips([t]).then(() => showRoute(t)); // zoom out to show the new place and the way there
 	}
 </script>
 
@@ -307,7 +322,10 @@
 									{#if t.times}
 										{@const best = fastest(t.times, use)}
 										<p class="modes">
-											{#each MODES as m}<span class:best={m.id === best} class:unused={!use[m.id]}>{m.name} {fmtMin(t.times[m.id])}</span>{/each}
+											{#each MODES as m}
+												<button class:best={m.id === best} class:unused={!use[m.id]} aria-pressed={m.id === shown(t)}
+													disabled={!t.routes?.[m.id]} title="Show this route on the map" onclick={() => showRoute(t, m.id)}>{m.name} {fmtMin(t.times[m.id])}</button>
+											{/each}
 										</p>
 									{:else}
 										<p class="modes">
@@ -357,7 +375,7 @@
 	</section>
 
 	<div class="map">
-		<MapView {center} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
+		<MapView {center} {fit} {weights} {marks} onpick={(lon, lat) => go({ label: '', lon, lat })} />
 	</div>
 
 	<section class="stats" aria-labelledby="stats-title">
@@ -836,9 +854,25 @@
 	.modes {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0 10px;
+		gap: 2px 4px;
 		font-size: 12px;
 		color: var(--ink-2);
+	}
+	.modes button {
+		padding: 1px 6px;
+		border: 1px solid transparent;
+		border-radius: 999px;
+		background: none;
+		font: inherit;
+		color: inherit;
+		cursor: pointer;
+	}
+	.modes button:disabled {
+		cursor: default;
+	}
+	.modes [aria-pressed='true'] {
+		border-color: var(--ink);
+		background: #fff;
 	}
 	.best {
 		color: var(--ink);

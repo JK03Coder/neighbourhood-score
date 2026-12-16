@@ -7,15 +7,16 @@
 	import type { FeatureCollection } from 'geojson';
 	import { onMount } from 'svelte';
 	import { Eye, EyeOff } from 'lucide-static';
-	import { CATEGORIES, RADIUS, toFilter, type Where } from '#lib/score.ts';
+	import { CATEGORIES, COMMUTE, RADIUS, toFilter, type Where } from '#lib/score.ts';
 
 	type Props = {
 		center: [number, number] | undefined; // lon, lat
+		fit?: [number, number][]; // zoom out to show these points, e.g. a route to one of your places
 		weights: Record<string, number>;
 		marks: FeatureCollection; // overlay drawn from the analysis: radius, trails, walking routes, labels
 		onpick: (lon: number, lat: number) => void;
 	};
-	let { center, weights, marks, onpick }: Props = $props();
+	let { center, fit, weights, marks, onpick }: Props = $props();
 
 	let el: HTMLDivElement;
 	let map = $state<Map>();
@@ -40,7 +41,7 @@
 		paint: { 'line-color': color, 'line-width': zoomed(width / 2, width * 1.5) }
 	});
 	/** A white Lucide icon on a disc of the category's colour, `px` across: map markers and the key share it. */
-	const badge = (c: (typeof CATEGORIES)[number], px: number) =>
+	const badge = (c: { color: string; icon: string }, px: number) =>
 		`<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="${c.color}" stroke="#fff" stroke-width="2.5"/>` +
 		`<g transform="translate(10.4 10.4) scale(0.8)" fill="none" stroke="#fff" color="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${c.icon.replace(/^[^>]*>|<\/svg>\s*$/g, '')}</g></svg>`;
 	const icons = (id: string) => ({
@@ -76,7 +77,7 @@
 			m.on('load', async () => {
 				const mm = m!;
 				// Icons are drawn at 3× and shown at 20 px, so they stay sharp on high-density screens.
-				await Promise.all(CATEGORIES.filter((c) => c.layer === 'poi').map(async (c) => {
+				await Promise.all([...CATEGORIES.filter((c) => c.layer === 'poi'), COMMUTE].map(async (c) => {
 					const img = new Image();
 					img.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(badge(c, 60))}`;
 					await img.decode();
@@ -107,6 +108,15 @@
 					paint: { 'line-color': INK, 'line-width': 1.5, 'line-opacity': 0.5, 'line-dasharray': [3, 3] } });
 				mm.addLayer({ id: 'marks-route', type: 'line', ...mark('route'), layout: { 'line-cap': 'round' },
 					paint: { 'line-color': INK, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
+				// Routes to your places, named after the commute category so they show and hide with it.
+				mm.addLayer({ id: 'commute', type: 'line', ...mark('trip-ride'), layout: { 'line-cap': 'round', 'line-join': 'round' },
+					paint: { 'line-color': INK, 'line-width': 4 } });
+				mm.addLayer({ id: 'commute-lines', type: 'line', ...mark('trip-walk'), layout: { 'line-cap': 'round' },
+					paint: { 'line-color': INK, 'line-width': 3, 'line-dasharray': [0.1, 2] } });
+				mm.addLayer({ id: 'commute-labels', type: 'symbol', ...mark('trip'),
+					layout: { 'icon-image': 'ns-commute', 'icon-size': 1.1, 'icon-allow-overlap': true, 'text-field': ['get', 'text'],
+						'text-allow-overlap': true, ...label('Noto Sans Bold', 12) },
+					paint: { ...halo, 'text-halo-width': 2 } });
 				mm.addLayer({ id: 'marks-center', type: 'circle', ...mark('center'),
 					paint: { 'circle-color': INK, 'circle-radius': 7, 'circle-stroke-color': '#fff', 'circle-stroke-width': 3 } });
 				mm.addLayer({ id: 'marks-label', type: 'symbol', ...mark('label'),
@@ -128,13 +138,22 @@
 
 	$effect(() => {
 		if (!map) return;
-		for (const c of CATEGORIES)
+		for (const c of [...CATEGORIES, COMMUTE])
 			for (const id of [c.id, `${c.id}-lines`, `${c.id}-labels`])
 				if (map.getLayer(id)) map.setLayoutProperty(id, 'visibility', weights[c.id] > 0 && !hidden.includes(c.id) ? 'visible' : 'none');
 	});
 
 	$effect(() => {
 		(map?.getSource('marks') as GeoJSONSource | undefined)?.setData(marks);
+	});
+
+	$effect(() => {
+		if (!map || !fit?.length) return;
+		const lons = fit.map((p) => p[0]), lats = fit.map((p) => p[1]);
+		map.fitBounds([[Math.min(...lons), Math.min(...lats)], [Math.max(...lons), Math.max(...lats)]], {
+			padding: { top: 50, right: 60, bottom: 100, left: wide ? 280 : 50 }, // clear of the key (open on wide screens) and the credits
+			maxZoom: 16
+		});
 	});
 
 	$effect(() => {
@@ -162,6 +181,16 @@
 					</button>
 				</li>
 			{/each}
+			{#if weights.commute > 0 && marks.features.some((f) => f.properties?.kind === 'trip')}
+				{@const shown = !hidden.includes('commute')}
+				<li>
+					<button aria-pressed={shown} onclick={() => toggle('commute')} title={shown ? 'Hide from the map' : 'Show on the map'}>
+						{@html badge(COMMUTE, 18)}
+						<span class="label">Your places, and the way there</span>
+						<span class="eye" aria-hidden="true">{@html shown ? Eye : EyeOff}</span>
+					</button>
+				</li>
+			{/if}
 		</ul>
 	</details>
 </div>

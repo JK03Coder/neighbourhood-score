@@ -265,10 +265,10 @@ export const PRESETS: Record<string, Record<string, number>> = {
 /** Scored from travel times to your own places, not the map, so it has no map layer and takes ink rather than a map hue. */
 export const COMMUTE = { id: 'commute', name: 'Commute & regular trips', color: '#191919', icon: Briefcase, weight: 5 };
 export const MODES = [
-	{ id: 'walk', name: 'Walk' },
-	{ id: 'bike', name: 'Bike' },
-	{ id: 'transit', name: 'Public transport' },
-	{ id: 'car', name: 'Drive' }
+	{ id: 'walk', name: 'Walk', after: 'walk' }, // `after` follows a time: "25 min walk"
+	{ id: 'bike', name: 'Bike', after: 'by bike' },
+	{ id: 'transit', name: 'Public transport', after: 'by public transport' },
+	{ id: 'car', name: 'Drive', after: 'drive' }
 ] as const;
 export type Mode = (typeof MODES)[number]['id'];
 /** One-way minutes by each mode; a mode with no route is missing. */

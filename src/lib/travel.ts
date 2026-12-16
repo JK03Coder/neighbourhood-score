@@ -1,4 +1,4 @@
-import type { Times } from './score.ts';
+import type { Mode, Times } from './score.ts';
 
 export type LL = { lon: number; lat: number };
 
@@ -22,23 +22,61 @@ function nextWeekdayMorning() {
 	return d;
 }
 
-type Plan = { duration: number; legs: { mode: string }[] };
-const quickest = (plans: Plan[]) => (plans.length ? Math.round(Math.min(...plans.map((p) => p.duration)) / 60) : undefined);
+export type Line = [number, number][]; // lon, lat
+/** One stretch of a route; stretches on foot (to, from and between stops) are drawn dotted. */
+export type Leg = { walk: boolean; line: Line };
+export type Routes = Partial<Record<Mode, Leg[]>>;
+
+/** Decodes a Google-style encoded polyline, as Transitous sends route shapes (precision 6). */
+export function decode(s: string, precision: number): Line {
+	const k = 10 ** precision, out: Line = [];
+	let i = 0, lat = 0, lon = 0;
+	const next = () => {
+		let r = 0, shift = 0, b;
+		do {
+			b = s.charCodeAt(i++) - 63;
+			r |= (b & 31) << shift;
+			shift += 5;
+		} while (b >= 32);
+		return r & 1 ? ~(r >> 1) : r >> 1;
+	};
+	while (i < s.length) {
+		lat += next();
+		lon += next();
+		out.push([lon / k, lat / k]);
+	}
+	return out;
+}
+
+type Plan = { duration: number; legs: { mode: string; legGeometry: { points: string; precision: number } }[] };
+const quickest = (plans: Plan[]) => plans.reduce<Plan | undefined>((b, p) => (!b || p.duration < b.duration ? p : b), undefined);
+const legs = (p: Plan) => p.legs.map((l) => ({ walk: l.mode === 'WALK', line: decode(l.legGeometry.points, l.legGeometry.precision) }));
 
 /**
- * One-way minutes to a place from a single Transitous (open-source MOTIS) query: public transport leaving 8 am on the
- * next weekday, plus walking, cycling and driving straight there. A mode with no route, or over two hours, is missing.
+ * One-way minutes to a place, and the route, from a single Transitous (open-source MOTIS) query: public transport leaving
+ * 8 am on the next weekday, plus walking, cycling and driving straight there. A mode with no route, or over two hours, is missing.
  */
-async function times(from: LL, to: LL): Promise<Times> {
+async function trip(from: LL, to: LL): Promise<{ times: Times; routes: Routes }> {
 	const res = await fetch(
 		`https://api.transitous.org/api/v6/plan?fromPlace=${from.lat},${from.lon}&toPlace=${to.lat},${to.lon}` +
 			`&time=${nextWeekdayMorning().toISOString()}&directModes=WALK,BIKE,CAR&maxDirectTime=7200`
 	);
 	if (!res.ok) throw new Error(`Travel times failed (${res.status})`);
 	const { itineraries, direct }: { itineraries: Plan[]; direct: Plan[] } = await res.json();
-	const only = (mode: string) => quickest(direct.filter((p) => p.legs.every((l) => l.mode === mode)));
-	return { walk: only('WALK'), bike: only('BIKE'), car: only('CAR'), transit: quickest(itineraries) };
+	const best: Partial<Record<Mode, Plan>> = {
+		walk: quickest(direct.filter((p) => p.legs.every((l) => l.mode === 'WALK'))),
+		bike: quickest(direct.filter((p) => p.legs.every((l) => l.mode === 'BIKE'))),
+		car: quickest(direct.filter((p) => p.legs.every((l) => l.mode === 'CAR'))),
+		transit: quickest(itineraries)
+	};
+	const times: Times = {}, routes: Routes = {};
+	for (const [m, p] of Object.entries(best) as [Mode, Plan | undefined][])
+		if (p) {
+			times[m] = Math.round(p.duration / 60);
+			routes[m] = legs(p);
+		}
+	return { times, routes };
 }
 
-/** Travel times to each place; null where the lookup failed. */
-export const travelTimes = (from: LL, to: LL[]) => Promise.all(to.map((t) => times(from, t).catch(() => null)));
+/** Travel times and routes to each place; null where the lookup failed. */
+export const travelTimes = (from: LL, to: LL[]) => Promise.all(to.map((t) => trip(from, t).catch(() => null)));

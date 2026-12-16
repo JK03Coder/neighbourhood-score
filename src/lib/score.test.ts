@@ -119,3 +119,9 @@ test('every category has an icon, and white icons on its colour get 3:1 contrast
 		assert.ok(1.05 / (lum(c.color) + 0.05) >= 3, `${c.id} ${c.color}`);
 	}
 });
+
+test('decodes encoded polylines', async () => {
+	const { decode } = await import('./travel.ts');
+	// Google's documented example, at precision 5
+	assert.deepEqual(decode('_p~iF~ps|U_ulLnnqC_mqNvxq`@', 5), [[-120.2, 38.5], [-120.95, 40.7], [-126.453, 43.252]]);
+});
