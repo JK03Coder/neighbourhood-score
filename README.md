@@ -35,6 +35,7 @@ Everything is open source:
 - [FOSSGIS OSRM](https://routing.openstreetmap.de) for walking routes to supermarkets.
 - [Transitous](https://transitous.org) (open-source MOTIS) for commute times by public transport, walking, cycling and driving, and for which stations have long-distance trains. International airports come from the coarse zoom-8 OpenFreeMap tiles, which label them.
 - [Open-Meteo](https://open-meteo.com) (open source) for ground heights, from the Copernicus GLO-90 terrain model.
+- London fare zones are built once from the `fare_zone` tag OpenStreetMap gives each station, by `node scripts/london-zones.mjs` (via the Overpass API, drawn with d3-contour), into `static/london-zones.geojson`. Rerun it if zones change.
 
 No API keys are needed.
 
@@ -78,6 +79,7 @@ The free services have terms; this is how the site meets them:
 - `src/lib/tiles.ts`: fetches and decodes the vector tiles around a point, looks up gyms in Photon and ground heights in Open-Meteo.
 - `src/lib/travel.ts`: commute times (Transitous) and walking routes (FOSSGIS OSRM, one request a second).
 - `src/lib/PlaceSearch.svelte`: the address search box, used for the address and for places you go often.
+- `src/lib/zones.ts`: London fare zones: loads them for places in London and finds the zone of a spot.
 - `src/lib/MapView.svelte`: the map.
 - `src/routes/+page.svelte`: search, score, sliders, stats, the shortlist, and the settings kept in the link and in browser storage.
 
@@ -92,6 +94,7 @@ The free services have terms; this is how the site meets them:
 - **Quiet streets** goes by distance alone. It can't see noise walls, buildings in between, traffic levels, flight paths or nightlife.
 - **Hills** come from a 90 m terrain model sampled every 250 m, so a short steep street can be missed. The model includes some buildings and trees, which is why flat cities still show a small average slope.
 - **Shared public services:** Photon, OSRM and OpenFreeMap are free under fair-use policies. That's fine for a personal or low-traffic site. For real traffic, self-host Photon and OSRM (both open source) or add caching.
+- **London fare zones are approximate.** Zones belong to stations, not land, so there is no official map. Each spot takes the zone of its nearest stations, with a boundary midway between stations of different zones. Land more than 2.5 km from a station has no zone. Only London is covered.
 - **Map data quality:** scores are only as complete as OpenStreetMap is in that area.
 
 ## Licence

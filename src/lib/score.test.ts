@@ -164,3 +164,19 @@ test('sports grounds and getting away', () => {
 	assert.equal(Math.round(r.scores.away), 85); // the station gets full marks, the airport half
 	assert.equal(analyse([]).scores.away, undefined); // lookup failed: left out of the total
 });
+
+test('London fare zones put stations in their zones', async () => {
+	const { readFileSync } = await import('node:fs');
+	const { zoneAt } = await import('./zones.ts');
+	const fc = JSON.parse(readFileSync(new URL('../../static/london-zones.geojson', import.meta.url), 'utf8'));
+	const cases: [string, number, number, number | undefined][] = [
+		['Oxford Circus', -0.1419, 51.5152, 1],
+		['Camden Town', -0.1426, 51.5392, 2],
+		['Wimbledon', -0.2064, 51.4214, 3],
+		['Richmond', -0.3013, 51.4633, 4],
+		['East Croydon', -0.0928, 51.3755, 5],
+		['Heathrow Terminals 2 & 3', -0.4543, 51.4713, 6],
+		['Brighton', -0.1410, 50.8290, undefined]
+	];
+	for (const [name, lon, lat, zone] of cases) assert.equal(zoneAt(fc, lon, lat), zone, name);
+});

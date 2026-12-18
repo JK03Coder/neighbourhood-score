@@ -7,6 +7,7 @@
 	import PlaceSearch, { nameAt, type Place } from '#lib/PlaceSearch.svelte';
 	import { loadFeatures, loadHeights, loadPlaces } from '#lib/tiles.ts';
 	import { loadAway, osrm, travelTimes, type Routes } from '#lib/travel.ts';
+	import { inLondon, loadZones, zoneAt } from '#lib/zones.ts';
 	import {
 		analyse, CATEGORIES, COMMUTE, commuteScore, DOCK_TAGS, fastest, fmtDist, fmtMin, GRID, GYM_TAGS, keep, MODES, PRESETS, RADIUS, total, walkMin,
 		type Mode, type Result, type Shop, type Times
@@ -46,6 +47,9 @@
 	let lists = $state<List[]>([{ name: 'Shortlist', places: [] }]);
 	let active = $state(0); // the list shown, and the one the score's button adds to
 	let comparing = $state(false);
+	let zones = $state<FeatureCollection>(); // London fare zones, loaded once a London place is on screen
+	const zoneOf = (p?: { lon: number; lat: number }) => (zones && p && inLondon(p.lon, p.lat) ? zoneAt(zones, p.lon, p.lat) : undefined);
+	const ZONE_NOTE = 'Approximate: fare zones belong to stations, so this is the zone of the nearest stations (OpenStreetMap).';
 	const list = $derived(lists[active] ?? lists[0]);
 	let copied = $state(false);
 	let fit = $state<[number, number][]>(); // points the map zooms out to show
@@ -255,6 +259,11 @@
 	});
 
 	$effect(() => {
+		const near = [place, ...(comparing ? ranked.map((s) => s.place) : [])];
+		if (!zones && near.some((p) => p && inLondon(p.lon, p.lat))) loadZones().then((z) => (zones = z), () => { /* no zones shown */ });
+	});
+
+	$effect(() => {
 		const json = JSON.stringify({ lists, active });
 		if (ready) store('lists', json);
 	});
@@ -386,6 +395,7 @@
 			</div>
 			<div>
 				<p class="place">{place ? place.label || 'Finding a name for this spot…' : 'Search an address to score it.'}</p>
+				{#if zoneOf(place)}<p class="zone" title={ZONE_NOTE}>London fare zone {zoneOf(place)}</p>{/if}
 				{#if result}
 					<p class="actions">
 						<button class="link" aria-pressed={isSaved} onclick={toggleSave}>{isSaved ? `★ In ${list.name}` : `☆ Add to ${list.name}`}</button>
@@ -453,7 +463,7 @@
 	</section>
 
 	<div class="map">
-		<MapView {center} {fit} {weights} {marks} {dark} onpick={(lon, lat) => go({ label: '', lon, lat })} />
+		<MapView {center} {fit} {weights} {marks} {dark} {zones} onpick={(lon, lat) => go({ label: '', lon, lat })} />
 		{#if comparing && ranked.length}
 			<div class="compare" role="dialog" aria-labelledby="compare-title">
 				<div class="compare-head">
@@ -496,6 +506,12 @@
 									</td>
 								{/each}
 							</tr>
+							{#if ranked.some((s) => zoneOf(s.place))}
+								<tr class="money">
+									<th scope="row" title={ZONE_NOTE}>Fare zone</th>
+									{#each ranked as s (ll(s.place))}<td>{zoneOf(s.place) ?? '–'}</td>{/each}
+								</tr>
+							{/if}
 							<tr class="money value" class:sep={!ranked.some((s) => s.src.note)}>
 								<th scope="row" title="Total score for each 100 of rent">Score per 100 of rent</th>
 								{#each ranked as s (ll(s.place))}
@@ -1073,6 +1089,11 @@
 	}
 	.ring span {
 		font-size: 11px;
+		color: var(--ink-2);
+	}
+	.zone {
+		margin: 2px 0 0;
+		font-size: 12px;
 		color: var(--ink-2);
 	}
 	.place {

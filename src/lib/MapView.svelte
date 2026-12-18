@@ -8,6 +8,7 @@
 	import { onMount } from 'svelte';
 	import { Eye, EyeOff } from 'lucide-static';
 	import { CATEGORIES, COMMUTE, RADIUS, toFilter, type Mark, type Where } from '#lib/score.ts';
+	import { inLondon } from '#lib/zones.ts';
 
 	type Props = {
 		center: [number, number] | undefined; // lon, lat
@@ -16,8 +17,10 @@
 		marks: FeatureCollection; // overlay drawn from the analysis: radius, trails, walking routes, labels
 		onpick: (lon: number, lat: number) => void;
 		dark?: boolean;
+		zones?: FeatureCollection; // London fare zones, loaded by the page for places in London
 	};
-	let { center, fit, weights, marks, onpick, dark = false }: Props = $props();
+	let { center, fit, weights, marks, onpick, dark = false, zones }: Props = $props();
+	const NONE: FeatureCollection = { type: 'FeatureCollection', features: [] };
 
 	let el: HTMLDivElement;
 	let map = $state<Map>();
@@ -116,6 +119,7 @@
 					if (!mm.hasImage(`ns-${c.id}`)) mm.addImage(`ns-${c.id}`, img, { pixelRatio: 3 });
 				}));
 				mm.addSource('marks', { type: 'geojson', data: marks });
+				mm.addSource('zones', { type: 'geojson', data: zones ?? NONE });
 				// Positron's water is grey; OpenStreetMap's light blue reads as water and stays paler than the bike paths.
 				mm.setPaintProperty('water', 'fill-color', t.water);
 				mm.setPaintProperty('waterway', 'line-color', t.water);
@@ -155,6 +159,15 @@
 					layout: { 'icon-image': 'ns-commute', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'text-field': ['get', 'text'],
 						'text-allow-overlap': true, ...label('Noto Sans Bold', 12) },
 					paint: { ...halo(t), 'text-halo-width': 2 } });
+				// Fare zones: odd zones lightly shaded, dashed boundaries, names inside each band (over the markers, which give way).
+				const bands = ['!', ['has', 'label']] as FilterSpecification;
+				mm.addLayer({ id: 'zones', type: 'fill', source: 'zones', filter: bands,
+					paint: { 'fill-color': t.ink, 'fill-opacity': ['case', ['==', ['%', ['get', 'zone'], 2], 1], 0.09, 0] } }, roads);
+				mm.addLayer({ id: 'zones-lines', type: 'line', source: 'zones', filter: bands,
+					paint: { 'line-color': t.ink, 'line-opacity': 0.5, 'line-width': 1.5, 'line-dasharray': [4, 3] } }, below);
+				mm.addLayer({ id: 'zones-labels', type: 'symbol', source: 'zones', filter: ['has', 'label'],
+					layout: { 'text-field': ['concat', 'Zone ', ['to-string', ['get', 'zone']]], 'text-font': ['Noto Sans Bold'], 'text-size': 13 },
+					paint: { ...halo(t), 'text-opacity': 0.75 } });
 				mm.addLayer({ id: 'spot', type: 'circle', ...mark('center'),
 					paint: { 'circle-color': t.ink, 'circle-radius': 7, 'circle-stroke-color': t.halo, 'circle-stroke-width': 3 } });
 				mm.addLayer({ id: 'walks-labels', type: 'symbol', ...mark('label'),
@@ -189,7 +202,8 @@
 		const scored: [string, boolean][] = [
 			...[...CATEGORIES, COMMUTE].map((c): [string, boolean] => [c.id, weights[c.id] > 0]),
 			['walks', weights.groceries > 0],
-			['spot', true]
+			['spot', true],
+			['zones', true]
 		];
 		for (const [id, on] of scored)
 			for (const l of layersOf(id))
@@ -210,11 +224,16 @@
 		})),
 		...(weights.groceries > 0 && has('route') ? [{ id: 'walks', label: 'Walks to the nearest supermarkets', swatch: sw('dots', look(dark).ink) }] : []),
 		...(weights.commute > 0 && has('trip') ? [{ id: 'commute', label: 'Your places, and the way there', swatch: badge(COMMUTE, 20) }] : []),
-		...(has('center') ? [{ id: 'spot', label: 'Your spot, and 1 km around it', swatch: sw('ring', look(dark).ink) }] : [])
+		...(has('center') ? [{ id: 'spot', label: 'Your spot, and 1 km around it', swatch: sw('ring', look(dark).ink) }] : []),
+		...(zones && center && inLondon(...center) ? [{ id: 'zones', label: 'London fare zones (approximate)', swatch: sw('dashes', look(dark).ink) }] : [])
 	]);
 
 	$effect(() => {
 		(map?.getSource('marks') as GeoJSONSource | undefined)?.setData(marks);
+	});
+
+	$effect(() => {
+		if (styled) (map?.getSource('zones') as GeoJSONSource | undefined)?.setData(zones ?? NONE);
 	});
 
 	$effect(() => {
@@ -354,6 +373,12 @@
 		height: 12px;
 		border-radius: 3px;
 		background: color-mix(in srgb, var(--c) 30%, var(--panel));
+	}
+	.sw :global(i.dashes) {
+		height: 0;
+		border-top: 2px dashed var(--c);
+		border-radius: 0;
+		background: none;
 	}
 	.sw :global(i.dots) {
 		height: 0;
