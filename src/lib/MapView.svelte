@@ -6,7 +6,7 @@
 	import type { ExpressionSpecification, FilterSpecification } from '@maplibre/maplibre-gl-style-spec';
 	import type { FeatureCollection } from 'geojson';
 	import { onMount } from 'svelte';
-	import { Eye, EyeOff } from 'lucide-static';
+	import { Eye, EyeOff, LocateFixed } from 'lucide-static';
 	import { CATEGORIES, COMMUTE, RADIUS, toFilter, type Mark, type Where } from '#lib/score.ts';
 	import { inLondon } from '#lib/zones.ts';
 
@@ -103,7 +103,26 @@
 				zoom: 1.3,
 				cooperativeGestures: matchMedia('(max-width: 960px)').matches // on phones the page scrolls past the map; two fingers move it
 			});
-			m.addControl(new ml.NavigationControl({ showCompass: false }));
+			// The compass shows the map's rotation and tilt (right-drag or two fingers change them); a click puts both back.
+			m.addControl(new ml.NavigationControl({ visualizePitch: true }));
+			m.addControl({
+				onAdd: () => {
+					const box = document.createElement('div');
+					box.className = 'maplibregl-ctrl maplibregl-ctrl-group';
+					homeBtn = document.createElement('button');
+					homeBtn.type = 'button';
+					homeBtn.title = homeBtn.ariaLabel = 'Back to your spot';
+					homeBtn.innerHTML = LocateFixed;
+					homeBtn.className = 'home';
+					homeBtn.onclick = home;
+					homeBtn.disabled = !center;
+					box.append(homeBtn);
+					return box;
+				},
+				onRemove: () => {}
+			});
+			m.addControl(new ml.FullscreenControl({ container: wrap })); // the key goes full screen with the map
+			m.addControl(new ml.ScaleControl(), 'bottom-left');
 			const tip = new ml.Popup({ closeButton: false, closeOnClick: false, offset: 10 });
 			const pois = CATEGORIES.filter((c) => c.layer === 'poi').map((c) => c.id);
 
@@ -245,15 +264,23 @@
 		});
 	});
 
-	$effect(() => {
+	let wrap: HTMLDivElement;
+	let homeBtn: HTMLButtonElement | undefined;
+	/** Frame the scored spot and its 1 km circle, facing north and flat. */
+	function home() {
 		if (!map || !center) return;
 		const [lon, lat] = center;
 		const dLat = RADIUS / 111320, dLon = dLat / Math.cos((lat * Math.PI) / 180);
-		map.fitBounds([[lon - dLon, lat - dLat], [lon + dLon, lat + dLat]], { padding: 24 });
+		const cam = map.cameraForBounds([[lon - dLon, lat - dLat], [lon + dLon, lat + dLat]], { padding: 24, bearing: 0 });
+		if (cam) map.easeTo({ ...cam, bearing: 0, pitch: 0 });
+	}
+	$effect(() => {
+		if (homeBtn) homeBtn.disabled = !center;
+		if (map && center) home();
 	});
 </script>
 
-<div class="wrap">
+<div class="wrap" bind:this={wrap}>
 	<div class="map" bind:this={el} role="region" aria-label="Map. Click anywhere to score that spot."></div>
 	<!-- Open on wide screens; on phones it would cover much of the map. -->
 	<details class="key" open={wide}>
@@ -280,6 +307,14 @@
 		position: relative;
 		width: 100%;
 		height: 100%;
+	}
+	:global(.maplibregl-ctrl button.home) {
+		display: grid;
+		place-items: center;
+	}
+	:global(.maplibregl-ctrl button.home svg) {
+		width: 17px;
+		height: 17px;
 	}
 	.key {
 		position: absolute;
